@@ -51,6 +51,16 @@ GROW_ROOTS_RUNS = tuple(
 )
 
 
+ML_ROOT_FIELDS_SUBSTAGE = "grow_roots.read_root_fields.predict_fields_ml"
+ML_ROOT_FIELDS_BEFORE = "grow_roots.read_root_fields.resolve_case_names"
+_ML_RUN = CheckpointRun(name=ML_ROOT_FIELDS_SUBSTAGE)
+_ML_RUN_INDEX = GROW_ROOTS_RUNS.index(CheckpointRun(name=ML_ROOT_FIELDS_BEFORE))
+
+
 def grow_roots_runs(runs: tuple[CheckpointRun, ...]) -> tuple[CheckpointRun, ...]:
-    """Select the workflow's history without unrelated atomic checkpoints."""
-    return tuple(run for run in runs if run.kind == "stage" or run.name.startswith("grow_roots."))
+    """Project an optional prediction at its designated position onto the rule workflow."""
+    history = tuple(run for run in runs if run.kind == "stage" or run.name.startswith("grow_roots."))
+    # Leave a misplaced prediction visible so prefix validation rejects it.
+    if history[_ML_RUN_INDEX : _ML_RUN_INDEX + 1] == (_ML_RUN,):
+        return history[:_ML_RUN_INDEX] + history[_ML_RUN_INDEX + 1 :]
+    return history

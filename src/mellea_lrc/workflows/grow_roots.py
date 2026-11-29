@@ -17,11 +17,21 @@ from mellea_lrc.extraction import (
     resolve_docket_entries,
     resolve_pin_cites,
 )
+from mellea_lrc.extraction.field_readers.ml_cite import MLReaderConfig
+from mellea_lrc.extraction.predict_root_fields_ml import predict_root_fields_ml
 from mellea_lrc.model.document import Document
-from mellea_lrc.model.execution import GROW_ROOTS_RUNS, GROW_ROOTS_STAGES, StageDefinition, grow_roots_runs
+from mellea_lrc.model.execution import (
+    GROW_ROOTS_RUNS,
+    GROW_ROOTS_STAGES,
+    ML_ROOT_FIELDS_BEFORE,
+    ML_ROOT_FIELDS_SUBSTAGE,
+    StageDefinition,
+    grow_roots_runs,
+)
 
 Checkpoint = Callable[[Document], None]
 _DISCOVERY, _READING, _GROUPING = GROW_ROOTS_STAGES
+_ML_POSITION = _READING.substages.index(ML_ROOT_FIELDS_BEFORE)
 
 
 def _require_resume_prefix(document: Document) -> None:
@@ -37,6 +47,8 @@ def _run_stage(
     stage: StageDefinition,
     writers: tuple[Callable[[Document], Document], ...],
     checkpoint: Checkpoint | None,
+    *,
+    substages: tuple[str, ...] | None = None,
 ) -> Document:
     _require_resume_prefix(document)
     if stage.name in document.stage_runs:
@@ -44,8 +56,9 @@ def _run_stage(
     if len(document.stage_runs) != GROW_ROOTS_STAGES.index(stage):
         raise ValueError(f"Complete the preceding stages before {stage.name}")
 
-    completed = sum(name in document.substage_runs for name in stage.substages)
-    for write in writers[completed:]:
+    for substage, write in zip(substages or stage.substages, writers, strict=True):
+        if substage in document.substage_runs:
+            continue
         document = write(document)
         if checkpoint is not None:
             checkpoint(document)
@@ -61,23 +74,56 @@ def discover_root_locators(document: Document, *, checkpoint: Checkpoint | None 
     return _run_stage(document, _DISCOVERY, (find_full_reporter_locators, find_docket_locators), checkpoint)
 
 
+def _reuse_ml_predictions(document: Document, ml_cite: MLReaderConfig | None) -> bool:
+    if ML_ROOT_FIELDS_SUBSTAGE not in document.substage_runs:
+        if ml_cite is not None and ML_ROOT_FIELDS_BEFORE in document.substage_runs:
+            raise ValueError("Rewind before case-name resolution to enable ML-cite")
+        return False
+
+    for citation in document.full_locators:
+        reading = citation.ml_field_reading
+        if reading is None or not any(
+            node.id == reading.node_id and node.substage == ML_ROOT_FIELDS_SUBSTAGE for node in citation.nodes
+        ):
+            raise ValueError("ML-cite checkpoint is missing its citation prediction")
+        prediction = reading.prediction
+        if ml_cite is not None and (prediction.model_id, prediction.revision, prediction.variant) != (
+            ml_cite.model_id,
+            ml_cite.revision,
+            ml_cite.variant,
+        ):
+            raise ValueError("Rewind before ML-cite prediction to change checkpoints")
+    return True
+
+
 def read_root_fields(
     document: Document,
     rules: ExtractionRules | None = None,
     *,
+    ml_cite: MLReaderConfig | None = None,
     checkpoint: Checkpoint | None = None,
 ) -> Document:
-    """Read grounded full-citation fields using deterministic rules."""
+    """Read grounded citation fields, optionally beginning with ML-cite suggestions."""
     config = rules or stable()
+    reuse_ml = _reuse_ml_predictions(document, ml_cite)
+    use_ml = reuse_ml or ml_cite is not None
     writers = (
         resolve_docket_entries,
         partial(resolve_colocations, rules=config),
-        partial(resolve_case_names, rules=config),
-        partial(resolve_courts, rules=config),
-        partial(resolve_dates, rules=config),
+        partial(resolve_case_names, rules=config, use_ml=use_ml),
+        partial(resolve_courts, rules=config, use_ml=use_ml),
+        partial(resolve_dates, rules=config, use_ml=use_ml),
         partial(resolve_pin_cites, rules=config),
     )
-    return _run_stage(document, _READING, writers, checkpoint)
+    substages = _READING.substages
+    if ml_cite is not None and not reuse_ml:
+        writers = (
+            *writers[:_ML_POSITION],
+            partial(predict_root_fields_ml, config=ml_cite),
+            *writers[_ML_POSITION:],
+        )
+        substages = (*substages[:_ML_POSITION], ML_ROOT_FIELDS_SUBSTAGE, *substages[_ML_POSITION:])
+    return _run_stage(document, _READING, writers, checkpoint, substages=substages)
 
 
 def form_root_groups(document: Document, *, checkpoint: Checkpoint | None = None) -> Document:
@@ -89,6 +135,7 @@ def grow_roots(
     document: Document,
     *,
     rules: ExtractionRules | None = None,
+    ml_cite: MLReaderConfig | None = None,
     checkpoint: Checkpoint | None = None,
 ) -> Document:
     """Run the three root extraction stages or resume from a committed boundary."""
@@ -96,7 +143,9 @@ def grow_roots(
     if _DISCOVERY.name not in document.stage_runs:
         document = discover_root_locators(document, checkpoint=checkpoint)
     if _READING.name not in document.stage_runs:
-        document = read_root_fields(document, rules, checkpoint=checkpoint)
+        document = read_root_fields(document, rules, ml_cite=ml_cite, checkpoint=checkpoint)
+    else:
+        _reuse_ml_predictions(document, ml_cite)
     if _GROUPING.name not in document.stage_runs:
         document = form_root_groups(document, checkpoint=checkpoint)
     return document
