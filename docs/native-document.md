@@ -292,3 +292,26 @@ locator = ShortReporterLocator.from_source(text, Span(*reading.span), node_id="r
 assert locator.quote == "347  U. S. at 489–90"
 assert locator.get_normalized().edition == "U.S."
 ```
+
+## Discover short citation occurrences
+
+`discover_short_citations()` adds native short reporter, Id./Ibid., and named supra citations in source order. Each occurrence stores the exact locator and any written pinpoint at its creation node. The pass leaves authority attribution to subsequent processing.
+
+```python
+from mellea_lrc.extraction import discover_short_citations
+from mellea_lrc.model import Document, PreprocessedDocument, PreprocessingMetadata, SourceMetadata
+
+source = PreprocessedDocument(
+    text="See 347 U.S. at 489; Id. at 490; Smith, supra, at 491.",
+    source_metadata=SourceMetadata(path="filing.txt"),
+    preprocessing_metadata=PreprocessingMetadata(),
+)
+document = discover_short_citations(Document.from_preprocessed(source))
+short, reference, named = document.short_citations
+assert short.locator[0].quote == "347 U.S. at 489"
+assert reference.get_pin_cite()[0].first == 490
+assert named.locator[0].get_normalized().antecedent == "Smith"
+assert document.get_substage("discover_short_citations") == document
+```
+
+Pass the result of `grow_roots()` when full citations and their checkpoints are also needed. `document.citations` lists both full and short occurrences, and `document.full_locators` and `document.roots` retain their full-citation meaning.

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Self
+from typing import Annotated, ClassVar, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -23,6 +23,8 @@ class Citation(BaseModel):
     """An immutable occurrence whose readings point to its decision nodes."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    _creation_fields: ClassVar[frozenset[str]] = frozenset({"locator"})
 
     id: str = Field(min_length=1, pattern=r"\S")
     kind: str
@@ -155,7 +157,7 @@ class Citation(BaseModel):
                     raise ValueError(f"{name} refers to a missing node")
                 if position <= previous:
                     raise ValueError(f"{name} updates are out of order")
-                if position == 0 and name != "locator":
+                if position == 0 and name not in self._creation_fields:
                     raise ValueError(f"{name} requires a later decision node")
                 previous = position
         return self
