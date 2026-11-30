@@ -89,6 +89,10 @@ Install the optional reader with `uv sync --extra ml-cite`. The `mellea_lrc.extr
 
 The reader loads a checkpoint on first use and reuses it for later batches with the same configuration. It reduces oversized context windows while keeping the target locator intact. Rule-based extraction can run without loading the optional reader or its model dependencies.
 
+Pass that configuration as `ml_cite` to `grow_roots(document, ml_cite=config)` or `read_root_fields(discovered, ml_cite=config)` to enable ML-cite for full citations. Names, courts, and dates use a model span when it belongs to the citation's source window and normalizes successfully. Otherwise the existing rules read the field. Docket entries and pinpoints use their deterministic readers.
+
+The workflow saves raw predictions together at `grow_roots.read_root_fields.predict_fields_ml`, after colocation and before resolution. Resuming from that checkpoint uses the saved predictions without loading the model. Rewind before the prediction checkpoint to change the model, or before case-name resolution to enable ML-cite on a rule-only run.
+
 ## Document collections and replayable checkpoints
 
 `Document.from_preprocessed()` carries the source text and its provenance into an ordered collection of full citations. `add_citation()` and `replace_citation()` return new documents. The collection checks citation IDs, source order, every historical quote, and append-only decision and reading histories. New readings belong to new decision nodes.

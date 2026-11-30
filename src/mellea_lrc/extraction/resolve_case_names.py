@@ -158,7 +158,9 @@ def read_case_name(before: str, start: int, reporter_quote: str | None) -> Span 
     return Span(start + match.start() + offset, start + match.start() + offset + len(name))
 
 
-def resolve_case_names(document: Document, rules: ExtractionRules | None = None) -> Document:
+def resolve_case_names(
+    document: Document, rules: ExtractionRules | None = None, *, use_ml: bool = False
+) -> Document:
     """Read each initial case name from the prefix of its locator group."""
     if SUBSTAGE in document.substage_runs:
         raise ValueError(f"Substage already completed: {SUBSTAGE}")
@@ -174,6 +176,13 @@ def resolve_case_names(document: Document, rules: ExtractionRules | None = None)
     for citation in document.full_locators:
         if citation.case_name:
             continue
+        if use_ml and (span := citation.get_ml_field_prediction().case_name) is not None:
+            region, origin = before(document, citation, len(document.text))
+            if origin <= span.start < span.end <= origin + len(region):
+                proposed = citation.record(SUBSTAGE).with_case_name(document.text, span)
+                if proposed.case_name[-1].normalizable:
+                    document = document.replace_citation(proposed)
+                    continue
         prefix, start = before(document, citation, config.case_name_window)
         clipped = start > 0 and len(prefix) == config.case_name_window
         if _BARE_PREFIX.fullmatch(prefix):
