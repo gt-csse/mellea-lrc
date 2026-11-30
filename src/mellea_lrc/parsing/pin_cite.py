@@ -22,3 +22,10 @@ PIN_PART = re.compile(
     rf"(?:{_NOTE_START}(?P<footnote>\d+(?:{PIN_RANGE_JOIN}\d+)?))?\Z",
     re.I,
 )
+
+
+def pin_after(source: str, start: int, end: int) -> tuple[int, int] | None:
+    """Return the exact offsets of an immediately adjacent written pinpoint."""
+    if match := PIN_PREFIX.match(source[start:end]):
+        return start + match.start("pin"), start + match.end("pin")
+    return None

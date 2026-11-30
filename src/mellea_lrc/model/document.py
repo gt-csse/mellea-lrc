@@ -7,20 +7,21 @@ from typing import Self
 
 from pydantic import TypeAdapter, field_validator, model_validator
 
-from mellea_lrc.model.citations import FullCitationVariant
+from mellea_lrc.model.citations import Citation, CitationVariant, FullCitationVariant, ShortCitationVariant
 from mellea_lrc.model.citations.full import FullCitation
 from mellea_lrc.model.citations.history import latest
+from mellea_lrc.model.citations.short import ShortCitation
 from mellea_lrc.model.colocation import Colocation
 from mellea_lrc.model.execution import GROW_ROOTS_RUNS, CheckpointRun, grow_roots_runs
 from mellea_lrc.model.preprocessed_document import PreprocessedDocument
 
-_FULL_CITATION = TypeAdapter(FullCitationVariant)
+_CITATION = TypeAdapter(CitationVariant)
 
 
 class Document(PreprocessedDocument):
     """Source text, immutable citation histories, and ordered completion events."""
 
-    citations: tuple[FullCitationVariant, ...] = ()
+    citations: tuple[CitationVariant, ...] = ()
     runs: tuple[CheckpointRun, ...] = ()
 
     @classmethod
@@ -41,7 +42,12 @@ class Document(PreprocessedDocument):
     @property
     def full_locators(self) -> tuple[FullCitationVariant, ...]:
         """Full reporter and docket occurrences in source order."""
-        return self.citations
+        return tuple(citation for citation in self.citations if isinstance(citation, FullCitation))
+
+    @property
+    def short_citations(self) -> tuple[ShortCitationVariant, ...]:
+        """Written short reporter, Id., and supra occurrences in source order."""
+        return tuple(citation for citation in self.citations if isinstance(citation, ShortCitation))
 
     @property
     def roots(self) -> tuple[FullCitationVariant, ...]:
@@ -71,18 +77,18 @@ class Document(PreprocessedDocument):
             if node.substage not in completed
         }
 
-    def add_citation(self, citation: FullCitationVariant) -> Self:
+    def add_citation(self, citation: CitationVariant) -> Self:
         """Add one grounded occurrence in source order without changing this document."""
-        citation = _FULL_CITATION.validate_python(citation.model_dump(mode="python"))
+        citation = _CITATION.validate_python(citation.model_dump(mode="python"))
         if any(existing.id == citation.id for existing in self.citations):
             raise ValueError(f"Citation already exists: {citation.id}")
         for node in citation.nodes:
             self._ensure_substage_open(node.substage)
         return self._with_citation(citation)
 
-    def replace_citation(self, citation: FullCitationVariant) -> Self:
+    def replace_citation(self, citation: CitationVariant) -> Self:
         """Append decisions and readings while preserving the stored history exactly."""
-        citation = _FULL_CITATION.validate_python(citation.model_dump(mode="python"))
+        citation = _CITATION.validate_python(citation.model_dump(mode="python"))
         original = next((item for item in self.citations if item.id == citation.id), None)
         if original is None:
             raise KeyError(f"Unknown citation: {citation.id}")
@@ -105,7 +111,7 @@ class Document(PreprocessedDocument):
                 raise ValueError("New citation readings need a new decision node")
         return self._with_citation(citation)
 
-    def _with_citation(self, citation: FullCitationVariant) -> Self:
+    def _with_citation(self, citation: CitationVariant) -> Self:
         remaining = (item for item in self.citations if item.id != citation.id)
         ordered = tuple(sorted((*remaining, citation), key=lambda item: (item.site_span.start, item.id)))
         return type(self).model_validate({**self.model_dump(mode="python"), "citations": ordered})
@@ -144,7 +150,7 @@ class Document(PreprocessedDocument):
             raise KeyError(f"{kind.capitalize()} has not run: {name}") from exc
         runs = self.runs[:cutoff]
         included = {run.name for run in runs if run.kind == "substage"}
-        citations: list[FullCitationVariant] = []
+        citations: list[CitationVariant] = []
         for citation in self.citations:
             count = 0
             for node in citation.nodes:
@@ -163,7 +169,7 @@ class Document(PreprocessedDocument):
         """Recheck nested histories even for copied or constructed citation instances."""
         if isinstance(value, Iterable) and not isinstance(value, (str, bytes, bytearray, Mapping)):
             return tuple(
-                citation.model_dump(mode="python") if isinstance(citation, FullCitation) else citation
+                citation.model_dump(mode="python") if isinstance(citation, Citation) else citation
                 for citation in value
             )
         return value
