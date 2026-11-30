@@ -235,3 +235,19 @@ One property of that benchmark follows directly from the first section:
 occurrences CourtListener cannot decide are **absent from it** rather than
 labelled. Inferring `mismatch` from a failed lookup is the error the set exists
 to expose, so it is not built into the labels.
+
+## Native reporter evidence
+
+After `grow_roots`, `mellea_lrc.workflows.retrieve_reporter_root_evidence`
+looks up each distinct reporter root by volume, reporter edition, and first
+page. It saves the normalized query and the complete candidate list on the
+root. When the filing has a court reading and a candidate lacks usable court
+metadata, the stage saves the linked CourtListener docket evidence as well.
+Ambiguous results retain candidate indices, and the stage bounds additional
+requests for large candidate sets.
+
+The function accepts a CourtListener `client` and a `checkpoint` callback. It
+commits cluster results before retrieving dockets, so resuming from that
+checkpoint reuses the exact lookup responses. Lookup misses, unnormalizable
+locators, and unavailable linked dockets are distinct from a provider failure.
+The saved evidence is the input to subsequent citation identity comparisons.
