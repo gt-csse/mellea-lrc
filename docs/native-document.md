@@ -319,3 +319,24 @@ assert document.get_substage("discover_short_citations") == document
 ```
 
 Pass the result of `grow_roots()` when full citations and their checkpoints are also needed. `document.citations` lists both full and short occurrences, and `document.full_locators` and `document.roots` retain their full-citation meaning.
+
+## Attribute short citations to roots
+
+After forming roots and discovering short citations, call `attribute_short_citations(document)`. A short reporter form uses earlier citations in the same reporter volume and checks the adjacent case name when present. A named supra uses earlier case names, and Id./Ibid. follows the immediately preceding resolved citation. Unresolved or noncase citations interrupt an Id. chain. The checkpoint records the candidate roots and decision on each short occurrence and preserves the original locator and pinpoint.
+
+```python
+from mellea_lrc.extraction import attribute_short_citations, discover_short_citations
+from mellea_lrc.model import Document, PreprocessedDocument, PreprocessingMetadata, SourceMetadata
+from mellea_lrc.model.citations import latest
+from mellea_lrc.workflows import grow_roots
+
+source = PreprocessedDocument(
+    text="Alpha v. Beta, 347 U.S. 483 (1954). Alpha, 347 U.S. at 489. Id. at 490.",
+    source_metadata=SourceMetadata(path="filing.txt"),
+    preprocessing_metadata=PreprocessingMetadata(),
+)
+discovered = discover_short_citations(grow_roots(Document.from_preprocessed(source)))
+document = attribute_short_citations(discovered)
+assert all(latest(item.root_id) == document.roots[0].id for item in document.short_citations)
+assert document.get_substage("discover_short_citations") == discovered
+```

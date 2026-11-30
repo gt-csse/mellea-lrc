@@ -2,19 +2,44 @@
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Annotated, ClassVar, Literal, Self, TypeAlias
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mellea_lrc.model.citations.citation import Citation
 from mellea_lrc.model.citations.fields.pin_cite import PinCiteField
 from mellea_lrc.model.citations.fields.short_forms import IdField, SupraField
 from mellea_lrc.model.citations.fields.short_reporter import ShortReporterLocator
-from mellea_lrc.model.citations.history import Node
+from mellea_lrc.model.citations.history import Node, RelationshipUpdate
 from mellea_lrc.model.citations.kind import ShortCitationKind
 from mellea_lrc.model.span import Span
 
 ShortLocator: TypeAlias = ShortReporterLocator | IdField | SupraField
+
+
+class AttributionResult(StrEnum):
+    ATTACHED = "attached"
+    UNRESOLVED = "unresolved"
+
+
+class LeafAttribution(BaseModel):
+    """Rule decision and candidates retained on a short citation."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node_id: str
+    candidate_root_ids: tuple[str, ...]
+    result: AttributionResult
+    reason: str
+
+    @model_validator(mode="after")
+    def _validate_decision(self) -> Self:
+        if len(set(self.candidate_root_ids)) != len(self.candidate_root_ids):
+            raise ValueError("Leaf attribution candidates must be unique")
+        if not self.reason.strip():
+            raise ValueError("Leaf attribution needs a reason")
+        return self
 
 
 class ShortCitation(Citation):
@@ -24,6 +49,34 @@ class ShortCitation(Citation):
     _locator_model: ClassVar[type[ShortLocator]]
 
     locator: Annotated[tuple[ShortLocator, ...], Field(min_length=1)]
+    root_id: tuple[RelationshipUpdate[str | None], ...] = ()
+    attributions: tuple[LeafAttribution, ...] = ()
+
+    def with_attribution(self, candidates: tuple[str, ...], reason: str, *, root_id: str | None) -> Self:
+        """Save the candidates and attachment under the same decision node."""
+        node_id = self._decision_node_id()
+        result = AttributionResult.ATTACHED if root_id is not None else AttributionResult.UNRESOLVED
+        return self._with_log(
+            root_id=(*self.root_id, RelationshipUpdate(value=root_id, node_id=node_id)),
+            attributions=(
+                *self.attributions,
+                LeafAttribution(node_id=node_id, candidate_root_ids=candidates, result=result, reason=reason),
+            ),
+        )
+
+    @model_validator(mode="after")
+    def _validate_attribution(self) -> Self:
+        roots = {update.node_id: update.value for update in self.root_id}
+        for decision in self.attributions:
+            if decision.node_id not in roots:
+                raise ValueError("Leaf attribution needs a root assignment at its decision node")
+            root_id = roots[decision.node_id]
+            if decision.result is AttributionResult.ATTACHED:
+                if root_id not in decision.candidate_root_ids:
+                    raise ValueError("Leaf attribution must attach a listed candidate")
+            elif root_id is not None:
+                raise ValueError("Unresolved leaf attribution cannot attach a root")
+        return self
 
     @property
     def site_span(self) -> Span:
