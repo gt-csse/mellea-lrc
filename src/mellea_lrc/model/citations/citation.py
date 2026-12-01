@@ -25,6 +25,7 @@ class Citation(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     _creation_fields: ClassVar[frozenset[str]] = frozenset({"locator"})
+    _same_node_fields: ClassVar[frozenset[str]] = frozenset()
 
     id: str = Field(min_length=1, pattern=r"\S")
     kind: str
@@ -72,10 +73,12 @@ class Citation(BaseModel):
             retained = tuple(
                 reading for reading in self._reading_entries(name) if reading.node_id in node_ids
             )
-            if isinstance(getattr(self, name), MLFieldReading):
-                data[name] = retained[0] if retained else None
+            if not retained:
+                data[name] = field.get_default()
+            elif isinstance(getattr(self, name), tuple):
+                data[name] = retained
             else:
-                data[name] = retained if retained else field.get_default()
+                data[name] = retained[0]
         return type(self).model_validate(data)
 
     def with_ml_field_reading(self, result: MLFieldReading) -> Self:
@@ -155,7 +158,7 @@ class Citation(BaseModel):
                 position = positions.get(reading.node_id)
                 if position is None:
                     raise ValueError(f"{name} refers to a missing node")
-                if position <= previous:
+                if position < previous or (position == previous and name not in self._same_node_fields):
                     raise ValueError(f"{name} updates are out of order")
                 if position == 0 and name not in self._creation_fields:
                     raise ValueError(f"{name} requires a later decision node")
