@@ -237,8 +237,9 @@ class Document(PreprocessedDocument):
         """Every completed checkpoint must have direct links to roots."""
         updates: dict[str, dict[str, str | None]] = {}
         discoveries: dict[str, set[str]] = {}
-        for citation in self.full_locators:
-            discoveries.setdefault(citation.nodes[0].substage, set()).add(citation.id)
+        for citation in self.citations:
+            if isinstance(citation, FullCitation):
+                discoveries.setdefault(citation.nodes[0].substage, set()).add(citation.id)
             substages = {node.id: node.substage for node in citation.nodes}
             for update in citation.root_id:
                 assignments = updates.setdefault(substages[update.node_id], {})

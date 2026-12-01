@@ -18,6 +18,7 @@ document with source-grounded locator occurrences and a replayable checkpoint.
 Native colocation and field-reading substages extend the same document history.
 """
 
+from mellea_lrc.extraction.attribute_short_citations import attribute_short_citations
 from mellea_lrc.extraction.discover_short_citations import discover_short_citations
 from mellea_lrc.extraction.eyecite_extractor import extract_from_plain_text
 from mellea_lrc.extraction.find_docket_locators import find_docket_locators
@@ -42,6 +43,7 @@ __all__ = [
     "ExtractedDocument",
     "ExtractionBackend",
     "ExtractionMetadata",
+    "attribute_short_citations",
     "discover_short_citations",
     "extract",
     "extract_from_plain_text",
