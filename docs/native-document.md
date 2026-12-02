@@ -340,3 +340,9 @@ document = attribute_short_citations(discovered)
 assert all(latest(item.root_id) == document.roots[0].id for item in document.short_citations)
 assert document.get_substage("discover_short_citations") == discovered
 ```
+
+## Retrieve docket root evidence
+
+After `grow_roots`, use `mellea_lrc.workflows.retrieve_docket_root_evidence` to search CourtListener's docket and opinion records for each distinct docket root. It searches the written docket number and, where available, the final two groups of digits. The checkpoint stores each query, response page, and candidate's position in the original results. The shortlist uses docket-number similarity to prepare evidence for later identity review.
+
+The function accepts a CourtListener `client` and a `checkpoint` callback. It retains retrieved pages when a search fails or reaches the page limit. An explicit cooldown can defer the remaining root searches, and the checkpoint records that outcome. Calling the workflow again with the same completed checkpoint reuses its evidence. Rewind to the preceding checkpoint to run the searches again.

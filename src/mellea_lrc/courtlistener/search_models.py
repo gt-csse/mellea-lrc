@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ class CourtListenerSearchResult:
     results: tuple[Mapping[str, object], ...]
     next_cursor: str | None = None
     previous_cursor: str | None = None
+    raw_page: Mapping[str, object] | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_payload(
@@ -33,6 +34,7 @@ class CourtListenerSearchResult:
         results: list[dict[str, Any]],
         next_cursor: str | None,
         previous_cursor: str | None,
+        raw_page: dict[str, Any] | None = None,
     ) -> CourtListenerSearchResult:
         """Create a result with immutable copies of every upstream record."""
         return cls(
@@ -43,6 +45,7 @@ class CourtListenerSearchResult:
             results=tuple(_freeze_record(result) for result in results),
             next_cursor=next_cursor,
             previous_cursor=previous_cursor,
+            raw_page=_freeze_record(raw_page) if raw_page is not None else None,
         )
 
 
