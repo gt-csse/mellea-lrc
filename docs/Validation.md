@@ -253,6 +253,14 @@ rules confirm identity when exactly one candidate qualifies and keep unresolved
 candidates available for later review. The comparison substages run offline
 and can resume from a saved checkpoint.
 
+`mellea_lrc.workflows.review_reporter_roots.review_reporter_roots` follows the
+rule checks for unresolved unique and bounded ambiguous reporter lookups. It
+uses the saved records and bounded filing windows to review the case name,
+court, and date. Mellea validates responses against the review schema and
+checks that filing corrections and comparisons have source evidence before
+accepting them. The checkpoint keeps the selected candidate, review attempts,
+and any applied field changes. A caller can supply a reviewer for offline use.
+
 The retrieval function accepts a CourtListener `client` and a `checkpoint` callback. It
 commits cluster results before retrieving dockets, so resuming from that
 checkpoint reuses the exact lookup responses. Lookup misses, unnormalizable
