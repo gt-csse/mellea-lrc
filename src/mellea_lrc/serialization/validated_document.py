@@ -317,6 +317,7 @@ def _deserialize_cluster(value: object) -> CourtListenerOpinionCluster:
         cluster_id=_optional_string(payload.get("cluster_id"), name="cluster.cluster_id"),
         opinion_url=_optional_string(payload.get("opinion_url"), name="cluster.opinion_url"),
         case_name=_optional_string(payload.get("case_name"), name="cluster.case_name"),
+        case_name_full=_optional_string(payload.get("case_name_full"), name="cluster.case_name_full"),
         date_filed=_optional_string(payload.get("date_filed"), name="cluster.date_filed"),
         court=_optional_string(payload.get("court"), name="cluster.court"),
         court_id=_optional_string(payload.get("court_id"), name="cluster.court_id"),

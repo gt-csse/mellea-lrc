@@ -1,6 +1,6 @@
 """Domain models for CourtListener opinion clusters."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
 COURTLISTENER_PUBLIC_ORIGIN = "https://www.courtlistener.com/"
@@ -33,6 +33,7 @@ class CourtListenerOpinionCluster:
     docket_id: str | None = None
     citations: tuple[CourtListenerOpinionClusterCitation, ...] = ()
     sub_opinion_ids: tuple[str, ...] = ()
+    case_name_full: str | None = field(default=None, metadata={"omit_when_none": True})
 
     @property
     def year(self) -> str | None:

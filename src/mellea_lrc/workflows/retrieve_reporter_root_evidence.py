@@ -117,7 +117,7 @@ def retrieve_reporter_root_clusters(
     return document.complete_substage(CLUSTER_RETRIEVAL)
 
 
-def _candidate_court_id(*values: str | None) -> str | None:
+def candidate_court_id(*values: str | None) -> str | None:
     """Resolve supplied CourtListener IDs, links, or citation labels to one court."""
     ids = set()
     for value in values:
@@ -167,7 +167,7 @@ def retrieve_reporter_root_dockets(
             recorded = root
             for index, cluster in enumerate(clusters):
                 docket_id = cluster.docket_id
-                if not docket_id or _candidate_court_id(cluster.court_id, cluster.court) is not None:
+                if not docket_id or candidate_court_id(cluster.court_id, cluster.court) is not None:
                     continue
                 if docket_id not in docket_cache:
                     if client is None:

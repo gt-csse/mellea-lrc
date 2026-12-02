@@ -10,6 +10,7 @@ from mellea_lrc.model.citations.citation import Citation
 from mellea_lrc.model.citations.fields import CourtField, DateField
 from mellea_lrc.model.citations.fields.base import NotStatedField
 from mellea_lrc.model.citations.history import RelationshipUpdate
+from mellea_lrc.model.citations.judgments import IdentityBasis, IdentityJudgment, IdentityVerdict
 from mellea_lrc.model.citations.kind import FullCitationKind
 from mellea_lrc.model.span import Span
 
@@ -22,6 +23,12 @@ class FullCitation(Citation):
     date: tuple[DateField | NotStatedField, ...] = ()
     colocation_id: tuple[RelationshipUpdate[str | None], ...] = ()
     root_id: tuple[RelationshipUpdate[str | None], ...] = ()
+    identity_judgments: tuple[IdentityJudgment, ...] = ()
+
+    def with_identity_judgment(self, verdict: IdentityVerdict, *, basis: IdentityBasis | None = None) -> Self:
+        """Append a verdict under its decision node."""
+        judgment = IdentityJudgment(node_id=self._decision_node_id(), verdict=verdict, basis=basis)
+        return self._with_log(identity_judgments=(*self.identity_judgments, judgment))
 
     def with_root(self, root_id: str | None) -> Self:
         """Append a root assignment under the current decision node."""
