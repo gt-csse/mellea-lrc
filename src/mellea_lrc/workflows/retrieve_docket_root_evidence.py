@@ -10,9 +10,9 @@ from itertools import product
 from math import isfinite
 from typing import Protocol
 
-from rapidfuzz.distance import Levenshtein
-
+from mellea_lrc.core.json import JsonValue, serialize_value
 from mellea_lrc.courtlistener import CourtListenerClient, CourtListenerError, CourtListenerSearchResult
+from mellea_lrc.matching.docket_numbers import MINIMUM_SIMILARITY_PERCENT, docket_number_similarity
 from mellea_lrc.model.citations import FullDocketCitation
 from mellea_lrc.model.citations.docket_lookup import (
     DocketLookup,
@@ -24,11 +24,9 @@ from mellea_lrc.model.citations.docket_lookup import (
     record_identifier,
 )
 from mellea_lrc.model.document import Document
-from mellea_lrc.serialization._json import JsonValue, serialize_value
 from mellea_lrc.workflows.grow_roots import Checkpoint
 
 SUBSTAGE = "validate_roots_citation_identity.lookup_docket_roots.retrieve_courtlistener_dockets"
-MINIMUM_SIMILARITY_PERCENT = 40.0
 MAX_PAGES_PER_ATTEMPT = 10
 MAX_RETRIES_PER_PAGE = 2
 MAX_RETRY_DELAY_SECONDS = 60.0
@@ -133,13 +131,6 @@ def _saved_page(page: CourtListenerSearchResult) -> dict[str, JsonValue]:
     }
 
 
-def _similarity(source: str, candidate: str | None) -> float:
-    if not candidate:
-        return 0.0
-    other = "".join(candidate.casefold().split())
-    return Levenshtein.normalized_similarity(source, other) * 100.0
-
-
 def _shortlist(candidates: list[DocketLookupCandidate]) -> tuple[int, ...]:
     indices: list[int] = []
     seen: set[tuple[DocketSearchSource, str]] = set()
@@ -188,7 +179,7 @@ def _search_attempt(
                     page_index=page_index,
                     result_index=result_index,
                     docket_number=number,
-                    docket_similarity=_similarity(source_number, number),
+                    docket_similarity=docket_number_similarity(source_number, number),
                 )
             )
 
@@ -228,9 +219,8 @@ def _lookup(
     attempts: list[DocketLookupAttempt] = []
     candidates: list[DocketLookupCandidate] = []
     cooldown = None
-    source_number = "".join(number.casefold().split())
     for query, search_type in product(_queries(number), _SEARCH_TYPES):
-        attempt, found = _search_attempt(client, query, search_type, source_number, len(attempts))
+        attempt, found = _search_attempt(client, query, search_type, number, len(attempts))
         attempts.append(attempt)
         candidates.extend(found)
         failure = attempt.failure
