@@ -26,6 +26,7 @@ class CourtListenerSearchResponsePayload(BaseModel):
         query: str,
         search_type: str,
         semantic: bool,
+        raw_page: dict[str, Any] | None = None,
     ) -> CourtListenerSearchResult:
         """Convert validated transport data to the public domain model."""
         return CourtListenerSearchResult.from_payload(
@@ -36,11 +37,15 @@ class CourtListenerSearchResponsePayload(BaseModel):
             results=self.results,
             next_cursor=_cursor_from_url(self.next),
             previous_cursor=_cursor_from_url(self.previous),
+            raw_page=raw_page,
         )
 
 
 def _cursor_from_url(value: str | None) -> str | None:
     if not value:
         return None
-    cursor = parse_qs(urlparse(value).query).get("cursor")
-    return cursor[0] if cursor else None
+    try:
+        cursor = parse_qs(urlparse(value).query, keep_blank_values=True).get("cursor", ())
+    except ValueError:
+        return None
+    return cursor[0] if len(cursor) == 1 and cursor[0] else None

@@ -2707,6 +2707,7 @@ dependencies = [
     { name = "eyecite" },
     { name = "pyahocorasick" },
     { name = "pydantic" },
+    { name = "rapidfuzz" },
     { name = "reporters-db" },
     { name = "requests" },
 ]
@@ -2762,6 +2763,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'ml-cite'", specifier = ">=0.30,<2" },
     { name = "pyahocorasick", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.11,<3" },
+    { name = "rapidfuzz", specifier = ">=3.14.5,<4" },
     { name = "reporters-db", specifier = ">=3.2,<4" },
     { name = "requests", specifier = ">=2.32,<3" },
     { name = "safetensors", marker = "extra == 'ml-cite'", specifier = ">=0.5,<1" },

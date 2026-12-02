@@ -20,6 +20,7 @@ dependencies = [
     "eyecite>=2.7,<3",
     "pydantic>=2.11,<3",
     "pyahocorasick>=2.3,<3",
+    "rapidfuzz>=3.14.5,<4",
     "reporters-db>=3.2,<4",
     "requests>=2.32,<3",
 ]

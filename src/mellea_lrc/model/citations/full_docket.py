@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
+from mellea_lrc.model.citations.docket_lookup import DocketLookup
 from mellea_lrc.model.citations.fields import DocketEntryField, FullDocketLocator
 from mellea_lrc.model.citations.full import FullCitation
 from mellea_lrc.model.citations.history import Node
@@ -19,6 +20,15 @@ class FullDocketCitation(FullCitation):
     kind: Literal[FullCitationKind.DOCKET] = FullCitationKind.DOCKET
     locator: Annotated[tuple[FullDocketLocator, ...], Field(min_length=1)]
     docket_entry: tuple[DocketEntryField, ...] = ()
+    docket_lookup: DocketLookup | None = None
+
+    def with_docket_lookup(self, result: DocketLookup) -> Self:
+        """Record CourtListener search evidence at the current decision node."""
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Docket lookup must point to the current decision node")
+        if self.docket_lookup is not None:
+            raise ValueError("Docket lookup is already recorded")
+        return self._with_log(docket_lookup=result)
 
     @property
     def locator_span(self) -> Span:

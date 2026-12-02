@@ -16,4 +16,5 @@ def normalize_search_payload(
         query=query,
         search_type=search_type,
         semantic=semantic,
+        raw_page=payload if isinstance(payload, dict) else None,
     )
