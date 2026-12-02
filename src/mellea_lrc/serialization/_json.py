@@ -11,11 +11,16 @@ JsonValue: TypeAlias = str | int | float | bool | list["JsonValue"] | dict[str, 
 
 
 def serialize_dataclass(value: object) -> dict[str, JsonValue]:
-    """Serialize every declared field of a dataclass instance."""
+    """Serialize dataclass fields, omitting opt-in fields that are unset."""
     if not is_dataclass(value) or isinstance(value, type):
         msg = f"Expected a dataclass instance, got {type(value).__name__}"
         raise TypeError(msg)
-    return {field.name: serialize_value(getattr(value, field.name)) for field in fields(value)}
+    payload = {}
+    for field in fields(value):
+        item = getattr(value, field.name)
+        if item is not None or not field.metadata.get("omit_when_none"):
+            payload[field.name] = serialize_value(item)
+    return payload
 
 
 def serialize_value(value: object) -> JsonValue:

@@ -86,3 +86,48 @@ class ReporterExactCandidateDocket(ReporterExactDocket):
     """Linked docket evidence for an indexed candidate in an ambiguous lookup."""
 
     candidate_index: int = Field(ge=0)
+
+
+class ReporterExactAmbiguityOutcome(str, Enum):
+    """Facts about a saved multi-candidate rule check, separate from routing."""
+
+    UNIQUE_RULE_MATCH = "unique_rule_match"
+    NO_UNIQUE_RULE_MATCH = "no_unique_rule_match"
+    CANDIDATE_LIMIT_EXCEEDED = "candidate_limit_exceeded"
+
+
+class ReporterExactAmbiguityResolution(BaseModel):
+    """Explicit result of assessing every bounded exact-lookup candidate."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node_id: str
+    outcome: ReporterExactAmbiguityOutcome
+    passing_candidate_indices: tuple[int, ...] = ()
+    selected_candidate_index: int | None = None
+
+    @model_validator(mode="after")
+    def _validate_selection(self) -> Self:
+        if tuple(sorted(set(self.passing_candidate_indices))) != self.passing_candidate_indices:
+            raise ValueError("Passing candidate indices must be distinct and ordered")
+        if any(index < 0 for index in self.passing_candidate_indices):
+            raise ValueError("Passing candidate indices must be nonnegative")
+        if self.outcome is ReporterExactAmbiguityOutcome.UNIQUE_RULE_MATCH:
+            if (
+                len(self.passing_candidate_indices) != 1
+                or self.selected_candidate_index != self.passing_candidate_indices[0]
+            ):
+                raise ValueError("A unique rule match must select its sole passing candidate")
+        elif self.selected_candidate_index is not None:
+            raise ValueError("Only a unique rule match selects a candidate")
+        if (
+            self.outcome is ReporterExactAmbiguityOutcome.NO_UNIQUE_RULE_MATCH
+            and len(self.passing_candidate_indices) == 1
+        ):
+            raise ValueError("One passing candidate must be admitted as a unique rule match")
+        if (
+            self.outcome is ReporterExactAmbiguityOutcome.CANDIDATE_LIMIT_EXCEEDED
+            and self.passing_candidate_indices
+        ):
+            raise ValueError("An unassessed large candidate set cannot report passing candidates")
+        return self

@@ -246,7 +246,14 @@ metadata, the stage saves the linked CourtListener docket evidence as well.
 Ambiguous results retain candidate indices, and the stage bounds additional
 requests for large candidate sets.
 
-The function accepts a CourtListener `client` and a `checkpoint` callback. It
+`mellea_lrc.workflows.judge_reporter_roots_rule.judge_reporter_roots_rule`
+then checks the saved candidates against the filing's case name, court, and
+date. Each comparison records the field reading and candidate it used. The
+rules confirm identity when exactly one candidate qualifies and keep unresolved
+candidates available for later review. The comparison substages run offline
+and can resume from a saved checkpoint.
+
+The retrieval function accepts a CourtListener `client` and a `checkpoint` callback. It
 commits cluster results before retrieving dockets, so resuming from that
 checkpoint reuses the exact lookup responses. Lookup misses, unnormalizable
 locators, and unavailable linked dockets are distinct from a provider failure.

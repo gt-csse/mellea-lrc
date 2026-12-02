@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from mellea_lrc.core.citations import (
     FullCaseCitation,
     FullJournalCitation,
@@ -149,7 +151,8 @@ def test_extracted_document_round_trip_supports_every_canonical_citation_type() 
     assert deserialize_extracted_document(serialize_extracted_document(document)) == document
 
 
-def test_serialize_validated_document_preserves_source_and_node_graph() -> None:
+@pytest.mark.parametrize("full_caption", [None, "Oliver Brown v. Board of Education of Topeka"])
+def test_serialize_validated_document_preserves_source_and_node_graph(full_caption: str | None) -> None:
     """Emit one source citation and its explicit validation-node dependency."""
     text = "Brown v. Board of Education, 347 U.S. 483 (1954)."
     preprocessed = preprocess(text)
@@ -184,7 +187,9 @@ def test_serialize_validated_document_preserves_source_and_node_graph() -> None:
         status=ValidationNodeStatus.SUCCEEDED,
         outcome=LocatorLookupOutcome.FOUND,
         locator=matched_text,
-        cluster=CourtListenerOpinionCluster(case_name="Brown v. Board of Education"),
+        cluster=CourtListenerOpinionCluster(
+            case_name="Brown v. Board of Education", case_name_full=full_caption
+        ),
         candidate_count=1,
     )
     validated = type(initialized)(
@@ -213,6 +218,7 @@ def test_serialize_validated_document_preserves_source_and_node_graph() -> None:
                         "cluster_id": None,
                         "opinion_url": None,
                         "case_name": "Brown v. Board of Education",
+                        **({"case_name_full": full_caption} if full_caption is not None else {}),
                         "date_filed": None,
                         "court": None,
                         "court_id": None,

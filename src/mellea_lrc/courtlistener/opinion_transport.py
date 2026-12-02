@@ -44,6 +44,10 @@ class CourtListenerOpinionClusterPayload(BaseModel):
         default=None,
         validation_alias=AliasChoices("case_name", "caseName"),
     )
+    case_name_full: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("case_name_full", "caseNameFull"),
+    )
     date_filed: str | None = Field(
         default=None,
         validation_alias=AliasChoices("date_filed", "dateFiled"),
@@ -63,6 +67,7 @@ class CourtListenerOpinionClusterPayload(BaseModel):
             cluster_id=str(self.cluster_id) if self.cluster_id is not None else None,
             opinion_url=courtlistener_opinion_url(self.absolute_url),
             case_name=self.case_name,
+            case_name_full=self.case_name_full,
             date_filed=self.date_filed,
             court=self.court,
             court_id=self.court_id,
