@@ -27,12 +27,12 @@ from mellea_lrc.workflows.retrieve_reporter_root_evidence import (
     candidate_court_id,
 )
 
-_UNIQUE_RULE = "validate_roots_citation_identity.lookup_reporter_roots.judge_unique_rule"
-_AMBIGUOUS_RULE = "validate_roots_citation_identity.lookup_reporter_roots.judge_ambiguous_rule"
-_REPORTER_RUNS = (CLUSTER_RETRIEVAL, DOCKET_RETRIEVAL, _UNIQUE_RULE, _AMBIGUOUS_RULE)
+UNIQUE_RULE = "validate_roots_citation_identity.lookup_reporter_roots.judge_unique_rule"
+AMBIGUOUS_RULE = "validate_roots_citation_identity.lookup_reporter_roots.judge_ambiguous_rule"
+_REPORTER_RUNS = (CLUSTER_RETRIEVAL, DOCKET_RETRIEVAL, UNIQUE_RULE, AMBIGUOUS_RULE)
 _RULE_SUBSTAGES = (
-    (_UNIQUE_RULE, ReporterExactLookupOutcome.UNIQUE),
-    (_AMBIGUOUS_RULE, ReporterExactLookupOutcome.AMBIGUOUS),
+    (UNIQUE_RULE, ReporterExactLookupOutcome.UNIQUE),
+    (AMBIGUOUS_RULE, ReporterExactLookupOutcome.AMBIGUOUS),
 )
 
 
@@ -135,7 +135,7 @@ def _compare_candidate(
         date_result = _date_result(reading, candidate.date_filed)
         citation = citation.with_date_judgment(len(citation.date) - 1, index, date_result)
         results.append(date_result)
-    return citation, all(result is MatchResult.MATCH for result in results) and _locator_compatible(
+    return citation, all(result is MatchResult.MATCH for result in results) and reporter_locator_compatible(
         candidate, query
     )
 
@@ -161,7 +161,9 @@ def _date_result(reading: DateField, written: str) -> MatchResult:
     return _match((source.year, source.month, source.day) == (filed.year, filed.month, filed.day))
 
 
-def _locator_compatible(candidate: CourtListenerOpinionCluster, query: ReporterExactLookupQuery) -> bool:
+def reporter_locator_compatible(
+    candidate: CourtListenerOpinionCluster, query: ReporterExactLookupQuery
+) -> bool:
     """An unreadable list is neutral, while a readable contradiction blocks admission."""
     parsed_any = False
     required = query.volume, query.edition, query.page

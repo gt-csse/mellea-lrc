@@ -27,6 +27,7 @@ from mellea_lrc.model.citations.reporter_lookup import (
     ReporterExactLookupOutcome,
     ReporterExactLookupQuery,
 )
+from mellea_lrc.model.citations.reporter_review import AMBIGUOUS_REVIEW, UNIQUE_REVIEW, ReporterModelReview
 from mellea_lrc.model.span import Span
 
 
@@ -40,6 +41,7 @@ class FullReporterCitation(FullCitation):
     reporter_exact_candidate_dockets: tuple[ReporterExactCandidateDocket, ...] = ()
 
     reporter_exact_ambiguity_resolution: ReporterExactAmbiguityResolution | None = None
+    reporter_model_review: ReporterModelReview | None = None
     case_name_judgments: tuple[ReporterExactCaseNameJudgment, ...] = ()
     court_judgments: tuple[ReporterExactCourtJudgment, ...] = ()
     date_judgments: tuple[ReporterExactDateJudgment, ...] = ()
@@ -84,6 +86,14 @@ class FullReporterCitation(FullCitation):
         if result.node_id != self._decision_node_id():
             raise ValueError("Ambiguity resolution must point to the current decision node")
         return self._with_log(reporter_exact_ambiguity_resolution=result)
+
+    def with_reporter_model_review(self, result: ReporterModelReview) -> Self:
+        """Save the review outcome under the current decision node."""
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Reporter model review must point to the current decision node")
+        if self.reporter_model_review is not None:
+            raise ValueError("Reporter model review is already recorded")
+        return self._with_log(reporter_model_review=result)
 
     def with_case_name_judgment(
         self, reading_index: int | None, candidate_index: int, result: MatchResult
@@ -248,4 +258,59 @@ class FullReporterCitation(FullCitation):
                     raise ValueError("Judgment cannot assess a later field reading")
                 if isinstance(reading, NotStatedField) and judgment.result is not MatchResult.UNAVAILABLE:
                     raise ValueError("A not-stated field reading is unavailable for comparison")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_reporter_model_review(self) -> Self:
+        review = self.reporter_model_review
+        if review is None:
+            return self
+        lookup = self.reporter_exact_lookup
+        if lookup is None or lookup.response is None:
+            raise ValueError("Reporter model review requires a saved lookup response")
+        nodes = {node.id: (index, node.substage) for index, node in enumerate(self.nodes)}
+        position, substage = nodes[review.node_id]
+        if nodes[lookup.node_id][0] >= position:
+            raise ValueError("Reporter model review must follow its lookup response")
+        choice = review.decision.selected_candidate_index if review.decision is not None else None
+        if choice is not None and choice >= len(lookup.response.clusters):
+            raise ValueError("Reporter model review selected an unavailable lookup candidate")
+        if any(nodes[item.node_id][0] < position for item in self.identity_judgments):
+            raise ValueError("Reporter model review requires an unresolved root")
+        if substage == UNIQUE_REVIEW and lookup.outcome is ReporterExactLookupOutcome.UNIQUE:
+            if review.decision is not None and choice != 0:
+                raise ValueError("Unique reporter review must assess the sole lookup candidate")
+        elif substage == AMBIGUOUS_REVIEW and lookup.outcome is ReporterExactLookupOutcome.AMBIGUOUS:
+            resolution = self.reporter_exact_ambiguity_resolution
+            if (
+                resolution is None
+                or resolution.outcome is not ReporterExactAmbiguityOutcome.NO_UNIQUE_RULE_MATCH
+                or nodes[resolution.node_id][0] >= position
+            ):
+                raise ValueError("Ambiguous reporter model review requires prior unresolved rule review")
+        else:
+            raise ValueError("Reporter model review must use its lookup outcome's review substage")
+
+        materialized = {
+            field: tuple(item for item in log if item.node_id == review.node_id)
+            for field, log in (
+                ("case_name", self.case_name_judgments),
+                ("court", self.court_judgments),
+                ("date", self.date_judgments),
+            )
+        }
+        if review.decision is None or choice is None:
+            if any(materialized.values()) or any(
+                item.node_id == review.node_id for item in self.identity_judgments
+            ):
+                raise ValueError("A reporter review without a selected candidate cannot make judgments")
+            return self
+        for field, judgments in materialized.items():
+            expected = getattr(review.decision, field).result
+            if (
+                len(judgments) != 1
+                or judgments[0].candidate_index != choice
+                or judgments[0].result is not expected
+            ):
+                raise ValueError("Reporter field judgments must agree with the saved model review")
         return self
