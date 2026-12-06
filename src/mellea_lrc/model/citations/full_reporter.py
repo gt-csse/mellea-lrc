@@ -6,11 +6,15 @@ from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import Field, model_validator
 
+from mellea_lrc.courtlistener.opinion_models import CourtListenerOpinionCluster
 from mellea_lrc.model.citations.fields import FullReporterLocator
 from mellea_lrc.model.citations.fields.base import NotStatedField
 from mellea_lrc.model.citations.full import FullCitation
 from mellea_lrc.model.citations.history import Node
 from mellea_lrc.model.citations.judgments import (
+    IdentityBasis,
+    IdentityJudgment,
+    IdentityVerdict,
     MatchResult,
     ReporterExactCaseNameJudgment,
     ReporterExactCourtJudgment,
@@ -27,6 +31,10 @@ from mellea_lrc.model.citations.reporter_lookup import (
     ReporterExactLookupOutcome,
     ReporterExactLookupQuery,
 )
+from mellea_lrc.model.citations.reporter_opinion import (
+    REPORTER_OPINION_RETRIEVAL,
+    ReporterRootOpinionRetrieval,
+)
 from mellea_lrc.model.citations.reporter_review import AMBIGUOUS_REVIEW, UNIQUE_REVIEW, ReporterModelReview
 from mellea_lrc.model.span import Span
 
@@ -42,6 +50,7 @@ class FullReporterCitation(FullCitation):
 
     reporter_exact_ambiguity_resolution: ReporterExactAmbiguityResolution | None = None
     reporter_model_review: ReporterModelReview | None = None
+    reporter_root_opinion_retrieval: ReporterRootOpinionRetrieval | None = None
     case_name_judgments: tuple[ReporterExactCaseNameJudgment, ...] = ()
     court_judgments: tuple[ReporterExactCourtJudgment, ...] = ()
     date_judgments: tuple[ReporterExactDateJudgment, ...] = ()
@@ -94,6 +103,44 @@ class FullReporterCitation(FullCitation):
         if self.reporter_model_review is not None:
             raise ValueError("Reporter model review is already recorded")
         return self._with_log(reporter_model_review=result)
+
+    def with_reporter_root_opinion_retrieval(self, result: ReporterRootOpinionRetrieval) -> Self:
+        """Bind saved opinions to the identity decision and original lookup candidate."""
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Opinion retrieval must point to the current decision node")
+        if self.reporter_root_opinion_retrieval is not None:
+            raise ValueError("Reporter root opinions have already been retrieved")
+        return self._with_log(reporter_root_opinion_retrieval=result)
+
+    def selected_reporter_cluster(
+        self, judgment: IdentityJudgment
+    ) -> tuple[int, CourtListenerOpinionCluster] | None:
+        """Find the original cluster actually accepted at this identity decision."""
+        if (
+            judgment.verdict is not IdentityVerdict.CORRECT_IDENTITY
+            or judgment.basis is IdentityBasis.THIRD_PARTY
+        ):
+            return None
+        lookup = self.reporter_exact_lookup
+        if lookup is None or lookup.response is None:
+            return None
+
+        review = self.reporter_model_review
+        resolution = self.reporter_exact_ambiguity_resolution
+        if review is not None and review.node_id == judgment.node_id:
+            index = review.decision.selected_candidate_index if review.decision is not None else None
+        elif resolution is not None and resolution.node_id == judgment.node_id:
+            index = resolution.selected_candidate_index
+        elif lookup.outcome is ReporterExactLookupOutcome.UNIQUE and any(
+            comparison.node_id == judgment.node_id and comparison.result is MatchResult.MATCH
+            for comparison in self.case_name_judgments
+        ):
+            index = 0
+        else:
+            return None
+        if index is None or index >= len(lookup.response.clusters):
+            return None
+        return index, lookup.response.clusters[index]
 
     def with_case_name_judgment(
         self, reading_index: int | None, candidate_index: int, result: MatchResult
@@ -313,4 +360,31 @@ class FullReporterCitation(FullCitation):
                 or judgments[0].result is not expected
             ):
                 raise ValueError("Reporter field judgments must agree with the saved model review")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_reporter_opinion_retrieval(self) -> Self:
+        retrieval = self.reporter_root_opinion_retrieval
+        if retrieval is None:
+            return self
+        positions = {node.id: index for index, node in enumerate(self.nodes)}
+        position = positions[retrieval.node_id]
+        if self.nodes[position].substage != REPORTER_OPINION_RETRIEVAL:
+            raise ValueError("Opinion retrieval must belong to its retrieval substage")
+        judgment = next(
+            (item for item in reversed(self.identity_judgments) if positions[item.node_id] < position),
+            None,
+        )
+        if judgment is None or judgment.node_id != retrieval.identity_node_id:
+            raise ValueError("Opinion retrieval must follow its cited identity decision")
+        selected = self.selected_reporter_cluster(judgment)
+        if selected is None:
+            raise ValueError("Opinion retrieval requires a confirmed original reporter cluster")
+        index, cluster = selected
+        if (
+            index != retrieval.candidate_index
+            or cluster.cluster_id != retrieval.cluster_id
+            or cluster.sub_opinion_ids != retrieval.sub_opinion_ids
+        ):
+            raise ValueError("Opinion retrieval must preserve the selected cluster and its subopinions")
         return self
