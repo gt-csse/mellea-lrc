@@ -6,12 +6,9 @@ import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from pydantic import ValidationError
-
 from mellea_lrc.model.citations.fields.base import current_reading
 from mellea_lrc.model.citations.fields.court import Court
 from mellea_lrc.model.citations.reporter_review import (
-    ReporterReviewAttempt,
     ReporterReviewDecision,
     ReporterReviewResult,
 )
@@ -20,7 +17,6 @@ from mellea_lrc.workflows.retrieve_reporter_root_evidence import candidate_court
 
 if TYPE_CHECKING:
     from mellea import MelleaSession
-    from mellea.core import Context, ValidationResult
 
     from mellea_lrc.workflows.review_reporter_roots import ReporterReviewContext
 
@@ -58,10 +54,8 @@ class MelleaReporterReviewer:
             raise ValueError("Reporter review requires positive attempt and token limits")
 
     async def __call__(self, context: ReporterReviewContext) -> ReporterReviewResult:
-        from mellea.stdlib.requirements import req
-        from mellea.stdlib.sampling import MultiTurnStrategy
-
-        from mellea_lrc.llm import InstructIvrSpec, run_instruct_ivr, start_mellea_session_from_env
+        from mellea_lrc.llm import InstructIvrSpec, start_mellea_session_from_env
+        from mellea_lrc.llm.identity_review import run_identity_review
 
         if self.session is None:
             self.session = start_mellea_session_from_env()
@@ -74,45 +68,16 @@ class MelleaReporterReviewer:
                 "after": context.following_window[0],
                 "evidence": json.dumps(_review_evidence(context), ensure_ascii=False),
             },
-            output_format=ReporterReviewDecision,
-            requirements=(
-                req(
-                    "Return valid JSON with evidence-grounded reporter judgments and filing corrections.",
-                    validation_fn=lambda ctx: _validate_review(ctx, context),
-                ),
-            ),
         )
-        sampling = await run_instruct_ivr(
+        decision, failure, attempts = await run_identity_review(
             self.session,
             spec,
-            strategy=MultiTurnStrategy(loop_budget=self.max_attempts),
-            model_options={"temperature": 0, "max_tokens": self.max_tokens},
+            ReporterReviewDecision,
+            validate=context.validate_decision,
+            max_attempts=self.max_attempts,
+            max_tokens=self.max_tokens,
         )
-        attempts = tuple(
-            ReporterReviewAttempt(
-                output=str(generation.value),
-                failures=tuple(
-                    str(result.reason or "Requirement failed")
-                    for _, result in validations
-                    if not result.as_bool()
-                ),
-            )
-            for generation, validations in zip(
-                sampling.sample_generations, sampling.sample_validations, strict=True
-            )
-        )
-        if not sampling.success:
-            reason = (
-                "\n".join(attempts[sampling.result_index].failures)
-                or "Reporter review exhausted its attempts"
-            )
-            return ReporterReviewResult(failure_reason=reason, attempts=attempts)
-        try:
-            decision = _parse_response(sampling.result.value)
-            context.validate_decision(decision)
-        except ValueError as exc:
-            return ReporterReviewResult(failure_reason=_feedback(exc), attempts=attempts)
-        return ReporterReviewResult(decision=decision, attempts=attempts)
+        return ReporterReviewResult(decision=decision, failure_reason=failure, attempts=attempts)
 
 
 def _review_evidence(context: ReporterReviewContext) -> dict[str, object]:
@@ -154,32 +119,3 @@ def _review_evidence(context: ReporterReviewContext) -> dict[str, object]:
             }
         )
     return {"readings": readings, "candidates": candidates}
-
-
-def _parse_response(value: object) -> ReporterReviewDecision:
-    if isinstance(value, str | bytes | bytearray):
-        return ReporterReviewDecision.model_validate_json(value)
-    return ReporterReviewDecision.model_validate(value)
-
-
-def _feedback(error: ValueError) -> str:
-    if isinstance(error, ValidationError):
-        first = error.errors(include_input=False, include_url=False)[0]
-        field = ".".join(str(part) for part in first["loc"])
-        return f"{field}: {first['msg']}" if field else first["msg"]
-    return str(error)
-
-
-def _validate_review(ctx: Context, context: ReporterReviewContext) -> ValidationResult:
-    from mellea.core import ValidationResult
-
-    output = ctx.last_output()
-    if output is None:
-        return ValidationResult(
-            result=False, reason="Return one JSON object matching the reporter review schema"
-        )
-    try:
-        context.validate_decision(_parse_response(output.value))
-    except ValueError as exc:
-        return ValidationResult(result=False, reason=_feedback(exc))
-    return ValidationResult(result=True)

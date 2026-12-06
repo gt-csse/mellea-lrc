@@ -347,6 +347,22 @@ After `grow_roots`, use `mellea_lrc.workflows.retrieve_docket_root_evidence` to 
 
 The function accepts a CourtListener `client` and a `checkpoint` callback. It retains retrieved pages when a search fails or reaches the page limit. An explicit cooldown can defer the remaining root searches, and the checkpoint records that outcome. Calling the workflow again with the same completed checkpoint reuses its evidence. Rewind to the preceding checkpoint to run the searches again.
 
+## Review docket root identities
+
+In `mellea_lrc.workflows.review_docket_roots`, call
+`review_courtlistener_docket_roots()` after retrieving CourtListener evidence.
+The reviewer sees each saved shortlist and uses its original candidate indices.
+Use `docket_roots_for_govinfo()` to select roots for fallback retrieval, then
+call `review_govinfo_docket_roots()`. Each review retains its model attempts,
+filing-grounded corrections, and selected record or reason the review ended.
+The review functions also accept an injected reviewer and a checkpoint callback.
+
+Call `judge_docket_root_identities()` to derive a verdict from the selected
+record's comparisons with the filing. It compares a CourtListener docket's
+initiation date for chronological compatibility, an opinion record's filing
+date for agreement, and a GovInfo package's encoded filing year only as a
+compatibility hint.
+
 ## Retrieve GovInfo fallback evidence
 
 After the CourtListener docket evidence step, pass the docket root IDs that need a fallback search to `mellea_lrc.workflows.retrieve_govinfo_docket_evidence`. The workflow searches GovInfo's USCOURTS packages by the written docket number and saves response pages, candidate shortlists, and any lookup failures. Set `GOVINFO_API_KEY` for live search or pass a search client.

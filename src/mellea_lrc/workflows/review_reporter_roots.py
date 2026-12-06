@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Protocol
 
 from mellea_lrc.courtlistener import CourtListenerDocket, CourtListenerOpinionCluster
-from mellea_lrc.matching.literal_to_regex import fuzzy_literal
+from mellea_lrc.matching.review_grounding import quote_matches, validate_name_normalization
 from mellea_lrc.model.citation_windows import after, before
 from mellea_lrc.model.citations.fields.base import current_reading
-from mellea_lrc.model.citations.fields.case_name import CaseName
 from mellea_lrc.model.citations.full_reporter import FullReporterCitation
 from mellea_lrc.model.citations.judgments import IdentityVerdict, MatchResult
 from mellea_lrc.model.citations.reporter_lookup import (
@@ -29,6 +27,7 @@ from mellea_lrc.model.citations.reporter_review import (
 from mellea_lrc.model.document import Document
 from mellea_lrc.model.span import Span
 from mellea_lrc.workflows.grow_roots import Checkpoint
+from mellea_lrc.workflows.identity_review_readings import apply_review_readings
 from mellea_lrc.workflows.judge_reporter_roots_rule import (
     AMBIGUOUS_RULE,
     UNIQUE_RULE,
@@ -121,7 +120,7 @@ class ReporterReviewContext:
             grounded_quote = reading.quote if has_filing else None
             if assessment.action is ReporterFieldAction.REPLACE:
                 window, offset = self.name_window if field == "case_name" else self.following_window
-                matches = _quote_matches(assessment.quote or "", window)
+                matches = quote_matches(assessment.quote or "", window)
                 if not matches:
                     raise ValueError(f"Copy the {field} replacement from its allowed filing window")
                 match = matches[-1] if field == "case_name" else matches[0]
@@ -129,7 +128,7 @@ class ReporterReviewContext:
                 grounded_quote = match.group()
                 has_filing = True
             if field == "case_name":
-                _validate_name_normalization(grounded_quote, decision.case_name.normalized)
+                validate_name_normalization(grounded_quote, decision.case_name.normalized)
             has_evidence = has_filing and candidate is not None and candidate.has_field(field)
             if has_evidence and assessment.result is MatchResult.UNAVAILABLE:
                 raise ValueError(
@@ -189,37 +188,6 @@ async def review_reporter_roots(
     return document
 
 
-def _quote_matches(quote: str, window: str) -> list[re.Match[str]]:
-    clean = quote.strip()
-    if not clean:
-        return []
-    start = r"(?<!\w)" if clean[0].isalnum() else ""
-    end = r"(?!\w)" if clean[-1].isalnum() else ""
-    literal = list(re.finditer(start + re.escape(clean) + end, window))
-    if literal:
-        return literal
-    return list(re.finditer(start + fuzzy_literal(clean, whitespace=True, newline=True) + end, window))
-
-
-def _validate_name_normalization(quote: str | None, normalized: CaseName | None) -> None:
-    if quote is None:
-        if normalized is not None:
-            raise ValueError("Case-name normalization requires a grounded filing reading")
-        return
-    if normalized is None:
-        raise ValueError("The case name has a filing reading; supply its structured normalization")
-    try:
-        written = CaseName.from_quote(quote)
-    except ValueError as exc:
-        raise ValueError("The proposed case-name quote does not support its structured form") from exc
-    if normalized.kind is not written.kind or any(
-        not _quote_matches(part, getattr(written, field) or "")
-        for field in ("plaintiff", "defendant", "subject", "partial")
-        if (part := getattr(normalized, field)) is not None
-    ):
-        raise ValueError("Normalize only case-name parts supported by the filing quote")
-
-
 def _apply_review(
     source: str, context: ReporterReviewContext, substage: str, result: ReporterReviewResult
 ) -> FullReporterCitation:
@@ -231,42 +199,19 @@ def _apply_review(
         except ValueError as exc:
             result = ReporterReviewResult(failure_reason=str(exc), attempts=result.attempts)
         else:
-            citation = _apply_readings(source, citation, corrections, decision)
+            citation = apply_review_readings(
+                source,
+                citation,
+                corrections,
+                case_name=decision.case_name,
+                court=decision.court,
+                date=decision.date,
+            )
             if (choice := decision.selected_candidate_index) is not None:
                 citation = _append_judgments(citation, choice, decision)
     return citation.with_reporter_model_review(
         ReporterModelReview(node_id=citation.nodes[-1].id, **result.model_dump(mode="python"))
     )
-
-
-def _apply_readings(
-    source: str,
-    citation: FullReporterCitation,
-    corrections: dict[str, Span],
-    decision: ReporterReviewDecision,
-) -> FullReporterCitation:
-    for field in _FIELDS:
-        if getattr(decision, field).action is ReporterFieldAction.NOT_STATED:
-            citation = getattr(citation, f"with_{field}_not_stated")()
-    prior_name = current_reading(citation.case_name)
-    name_span = corrections.get("case_name") or (prior_name.span if prior_name is not None else None)
-    normalized = decision.case_name.normalized
-    if (
-        name_span is not None
-        and normalized is not None
-        and (
-            "case_name" in corrections
-            or prior_name is None
-            or not prior_name.normalizable
-            or prior_name.get_normalized() != normalized
-        )
-    ):
-        citation = citation.with_case_name(source, name_span, normalized=normalized)
-    if (court_span := corrections.get("court")) is not None:
-        citation = citation.with_court(source, court_span)
-    if (date_span := corrections.get("date")) is not None:
-        citation = citation.with_date(source, date_span)
-    return citation
 
 
 def _append_judgments(

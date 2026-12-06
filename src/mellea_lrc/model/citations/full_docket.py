@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, model_validator
 
 from mellea_lrc.model.citations.docket_lookup import DocketLookup
+from mellea_lrc.model.citations.docket_review import COURTLISTENER_REVIEW, GOVINFO_REVIEW, DocketModelReview
 from mellea_lrc.model.citations.fields import DocketEntryField, FullDocketLocator
 from mellea_lrc.model.citations.full import FullCitation
 from mellea_lrc.model.citations.govinfo_lookup import GovInfoDocketLookup
@@ -23,6 +24,19 @@ class FullDocketCitation(FullCitation):
     docket_entry: tuple[DocketEntryField, ...] = ()
     docket_lookup: DocketLookup | None = None
     govinfo_docket_lookup: GovInfoDocketLookup | None = None
+    docket_lookup_review: DocketModelReview | None = None
+    govinfo_docket_review: DocketModelReview | None = None
+
+    def with_docket_review(self, review: DocketModelReview) -> Self:
+        """Append the result for the current provider review node."""
+        if review.node_id != self._decision_node_id():
+            raise ValueError("A docket review must point to its current decision node")
+        substage = self.nodes[-1].substage
+        if substage == COURTLISTENER_REVIEW and self.docket_lookup_review is None:
+            return self._with_log(docket_lookup_review=review)
+        if substage == GOVINFO_REVIEW and self.govinfo_docket_review is None:
+            return self._with_log(govinfo_docket_review=review)
+        raise ValueError("A docket review requires an unused provider review node")
 
     def with_docket_lookup(self, result: DocketLookup) -> Self:
         """Record CourtListener search evidence at the current decision node."""
@@ -81,4 +95,32 @@ class FullDocketCitation(FullCitation):
             raise ValueError("Docket citation locator must belong to its creation node")
         if any(reading.span != initial.span or reading.quote != initial.quote for reading in self.locator):
             raise ValueError("Docket locator history must retain its original source site")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_docket_reviews(self) -> Self:
+        nodes = {node.id: (index, node.substage) for index, node in enumerate(self.nodes)}
+        for lookup, review, expected_substage in (
+            (self.docket_lookup, self.docket_lookup_review, COURTLISTENER_REVIEW),
+            (self.govinfo_docket_lookup, self.govinfo_docket_review, GOVINFO_REVIEW),
+        ):
+            if review is None:
+                continue
+            position, substage = nodes[review.node_id]
+            if lookup is None or nodes[lookup.node_id][0] >= position or substage != expected_substage:
+                raise ValueError("Docket review must follow its own provider's saved lookup")
+            decision = review.decision
+            if decision is not None and (
+                decision.selected_candidate_index is not None
+                and decision.selected_candidate_index not in lookup.shortlisted_candidate_indices
+            ):
+                raise ValueError("Docket review selected a candidate outside its saved shortlist")
+        if self.govinfo_docket_review is not None:
+            earlier = self.docket_lookup_review
+            if (
+                earlier is None
+                or nodes[earlier.node_id][0] >= nodes[self.govinfo_docket_review.node_id][0]
+                or (earlier.decision is not None and earlier.decision.selected_candidate_index is not None)
+            ):
+                raise ValueError("GovInfo review requires a prior CourtListener review with no selection")
         return self
