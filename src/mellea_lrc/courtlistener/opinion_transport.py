@@ -91,6 +91,12 @@ class CourtListenerOpinionResponsePayload(BaseModel):
     type: str
     ordering_key: int | None = None
     html_with_citations: str | None = None
+    html: str | None = None
+    html_lawbox: str | None = None
+    html_columbia: str | None = None
+    html_anon_2020: str | None = None
+    xml_harvard: str | None = None
+    plain_text: str | None = None
 
     def to_domain(self) -> CourtListenerOpinion:
         """Convert an opinion response to the retrieval domain model."""
@@ -107,6 +113,12 @@ class CourtListenerOpinionResponsePayload(BaseModel):
             opinion_type=self.type,
             ordering_key=self.ordering_key,
             html_with_citations=self.html_with_citations or "",
+            html=self.html,
+            html_lawbox=self.html_lawbox,
+            html_columbia=self.html_columbia,
+            html_anon_2020=self.html_anon_2020,
+            xml_harvard=self.xml_harvard,
+            plain_text=self.plain_text,
         )
 
 

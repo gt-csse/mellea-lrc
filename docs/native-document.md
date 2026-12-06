@@ -352,3 +352,9 @@ The function accepts a CourtListener `client` and a `checkpoint` callback. It re
 After the CourtListener docket evidence step, pass the docket root IDs that need a fallback search to `mellea_lrc.workflows.retrieve_govinfo_docket_evidence`. The workflow searches GovInfo's USCOURTS packages by the written docket number and saves response pages, candidate shortlists, and any lookup failures. Set `GOVINFO_API_KEY` for live search or pass a search client.
 
 The saved checkpoint is reusable with the same selection of roots. The fallback records a deferred outcome for roots it skips during a provider cooldown. Rewind to the CourtListener checkpoint to change the selection or retry the searches.
+
+## Retrieve reporter root opinions
+
+After reporter identity checking, call `mellea_lrc.workflows.retrieve_reporter_root_opinions` to prepare opinions for content review. It follows the cluster selected by the saved rule or model decision and retrieves each distinct linked writing, including concurrences and dissents. The checkpoint keeps the original text formats and records unavailable or empty writings. A reporter root needs a numeric CourtListener cluster ID for this step.
+
+Pass a CourtListener `client` or a `checkpoint` callback as needed. Resuming the saved retrieval with the same identity decisions reuses its evidence. If identity decisions change, rewind before opinion retrieval and run the step at the updated identity checkpoint.

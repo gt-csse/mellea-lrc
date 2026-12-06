@@ -4,6 +4,15 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
 COURTLISTENER_PUBLIC_ORIGIN = "https://www.courtlistener.com/"
+OPINION_TEXT_FIELDS = (
+    "html_with_citations",
+    "html",
+    "html_lawbox",
+    "html_columbia",
+    "html_anon_2020",
+    "xml_harvard",
+    "plain_text",
+)
 
 
 def courtlistener_opinion_url(absolute_url: str | None) -> str | None:
@@ -50,3 +59,14 @@ class CourtListenerOpinion:
     opinion_type: str
     html_with_citations: str
     ordering_key: int | None = None
+    html: str | None = field(default=None, metadata={"omit_when_none": True})
+    html_lawbox: str | None = field(default=None, metadata={"omit_when_none": True})
+    html_columbia: str | None = field(default=None, metadata={"omit_when_none": True})
+    html_anon_2020: str | None = field(default=None, metadata={"omit_when_none": True})
+    xml_harvard: str | None = field(default=None, metadata={"omit_when_none": True})
+    plain_text: str | None = field(default=None, metadata={"omit_when_none": True})
+
+    @property
+    def text_field(self) -> str | None:
+        """Identify the first available text representation without changing it."""
+        return next((name for name in OPINION_TEXT_FIELDS if (getattr(self, name) or "").strip()), None)
