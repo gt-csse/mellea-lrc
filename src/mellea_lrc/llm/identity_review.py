@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, TypeVar
@@ -11,6 +12,9 @@ from mellea.stdlib.requirements import req
 from mellea.stdlib.sampling import MultiTurnStrategy
 from pydantic import BaseModel, ValidationError
 
+from mellea_lrc.core.json import serialize_value
+from mellea_lrc.llm.config import LLM_API_KEY_ENV
+from mellea_lrc.llm.journal import SavedReview, active_journal
 from mellea_lrc.model.citations.review import ReviewAttempt
 
 if TYPE_CHECKING:
@@ -44,9 +48,74 @@ async def run_identity_review(
     validate: Callable[[_Decision], object],
     max_attempts: int,
     max_tokens: int,
+    review_key: tuple[str, str] | None = None,
 ) -> tuple[_Decision | None, str | None, tuple[ReviewAttempt, ...]]:
     """Validate each generated answer and save outputs plus repair feedback."""
+    journal = active_journal()
+    if journal is None:
+        return await _run_identity_review(
+            session, spec, decision_type, validate=validate, max_attempts=max_attempts, max_tokens=max_tokens
+        )
+    if review_key is None:
+        raise ValueError("A journaled review requires a substage and citation ID")
 
+    async def invoke() -> SavedReview:
+        decision, failure, attempts = await _run_identity_review(
+            session, spec, decision_type, validate=validate, max_attempts=max_attempts, max_tokens=max_tokens
+        )
+        return SavedReview(
+            decision=decision.model_dump(mode="json") if decision is not None else None,
+            failure_reason=failure,
+            attempts=attempts,
+        )
+
+    backend = getattr(session, "backend", None)
+    client = getattr(backend, "_client", None)
+    saved = await journal.resolve(
+        substage=review_key[0],
+        citation_id=review_key[1],
+        request={
+            "backend": f"{type(backend).__module__}.{type(backend).__qualname__}",
+            "model": str(getattr(backend, "model_id", "")),
+            "endpoint": str(getattr(client, "base_url", None) or getattr(backend, "_base_url", "")),
+            "backend_options": serialize_value(getattr(backend, "model_options", {})),
+            "description": spec.description,
+            "prefix": spec.prefix,
+            "grounding": dict(spec.grounding_context),
+            "variables": dict(spec.user_variables),
+            "requirements": [requirement.description for requirement in spec.requirements],
+            "schema": decision_type.model_json_schema(),
+            "max_attempts": max_attempts,
+            "max_tokens": max_tokens,
+        },
+        invoke=invoke,
+        credentials=tuple(
+            credential
+            for credential in (
+                getattr(backend, "_api_key", None),
+                getattr(client, "api_key", None),
+                os.getenv(LLM_API_KEY_ENV),
+                os.getenv("OPENAI_API_KEY"),
+            )
+            if isinstance(credential, str) and credential
+        ),
+    )
+    if saved.decision is None:
+        return None, saved.failure_reason, saved.attempts
+    decision = decision_type.model_validate(saved.decision)
+    validate(decision)
+    return decision, None, saved.attempts
+
+
+async def _run_identity_review(
+    session: MelleaSession,
+    spec: InstructIvrSpec,
+    decision_type: type[_Decision],
+    *,
+    validate: Callable[[_Decision], object],
+    max_attempts: int,
+    max_tokens: int,
+) -> tuple[_Decision | None, str | None, tuple[ReviewAttempt, ...]]:
     from mellea_lrc.llm import run_instruct_ivr
 
     def check(ctx: Context) -> ValidationResult:

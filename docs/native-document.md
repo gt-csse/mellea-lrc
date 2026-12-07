@@ -126,6 +126,20 @@ assert restored.substage_runs == ("discover_locators", "read_fields", "review_id
 
 A document commits one pending substage at a time. Completed substages remain closed, and checkpoint loading checks that citation decisions follow the recorded event order.
 
+## Resume model reviews
+
+Open a `mellea_lrc.llm.journal.ReviewJournal` around the native reporter and docket identity reviews to retain completed model responses between document checkpoints. The journal belongs to one run. Its caller supplies a stable fingerprint of the source and execution configuration and owns the run directory while it is active.
+
+```python
+from mellea_lrc.llm.journal import ReviewJournal
+from mellea_lrc.workflows.review_reporter_roots import review_reporter_roots
+
+with ReviewJournal(run_directory / "reviews", run_fingerprint=fingerprint):
+    reviewed = await review_reporter_roots(document, checkpoint=save)
+```
+
+A resumed review reuses a matching saved decision and its repair history. A review interrupted before a complete response is saved can make another request. The journal stores response records and request fingerprints. Model credentials and request configuration stay out of the journal.
+
 ## Native locator discovery
 
 `find_full_reporter_locators()` and `find_docket_locators()` are exported from `mellea_lrc.extraction`. Each accepts a native `Document` and returns a new document with full citation occurrences in source order. Quotes and character spans refer to the unchanged preprocessed text, and repeated locators remain separate occurrences.
