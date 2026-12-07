@@ -8,7 +8,10 @@ from typing import Self
 from pydantic import TypeAdapter, field_validator, model_validator
 
 from mellea_lrc.model.citations import Citation, CitationVariant, FullCitationVariant, ShortCitationVariant
+from mellea_lrc.model.citations.docket_root_review import SUBSTAGE as DOCKET_REASSIGNMENT
+from mellea_lrc.model.citations.docket_root_review import DocketRootReview
 from mellea_lrc.model.citations.full import FullCitation
+from mellea_lrc.model.citations.full_docket import FullDocketCitation
 from mellea_lrc.model.citations.history import latest
 from mellea_lrc.model.citations.short import ShortCitation
 from mellea_lrc.model.colocation import Colocation
@@ -258,10 +261,44 @@ class Document(PreprocessedDocument):
         grouped = False
         for substage in self.substage_runs:
             discovered.update(discoveries.get(substage, ()))
-            roots.update(updates.get(substage, {}))
+            assignments = updates.get(substage, {})
+            if substage == DOCKET_REASSIGNMENT:
+                if not grouped:
+                    raise ValueError("Docket root review must follow root formation")
+                self._validate_docket_reassignment(roots, assignments)
+            roots.update(assignments)
             if any(root is not None and roots.get(root) != root for root in roots.values()):
                 raise ValueError("Citation attachment must point to a self-root at each checkpoint")
             grouped = grouped or substage == "grow_roots.form_root_groups.form_roots"
             if grouped and any(roots.get(citation_id) is None for citation_id in discovered):
                 raise ValueError("Each discovered citation must have a root after root formation")
         return self
+
+    def _validate_docket_reassignment(
+        self, roots: dict[str, str | None], assignments: dict[str, str | None]
+    ) -> None:
+        docket_positions: dict[str, int] = {}
+        reviews: list[DocketRootReview] = []
+        for index, citation in enumerate(self.full_locators):
+            if isinstance(citation, FullDocketCitation):
+                docket_positions[citation.id] = index
+                if citation.docket_root_review is not None:
+                    reviews.append(citation.docket_root_review)
+        seen: set[str] = set()
+        changes: dict[str, str] = {}
+        for review in reviews:
+            candidates = review.candidate_ids
+            if any(
+                identifier not in docket_positions or roots.get(identifier) != identifier
+                for identifier in candidates
+            ):
+                raise ValueError("Docket root review candidates must be prior docket roots")
+            if seen.intersection(candidates) or sorted(candidates, key=docket_positions.__getitem__) != list(
+                candidates
+            ):
+                raise ValueError("Docket root review neighborhoods must be disjoint and in source order")
+            seen.update(candidates)
+            changes.update(review.root_changes())
+        expected = {identifier: changes[root] for identifier, root in roots.items() if root in changes}
+        if assignments != expected:
+            raise ValueError("Docket reassignment must follow the saved partitions")
