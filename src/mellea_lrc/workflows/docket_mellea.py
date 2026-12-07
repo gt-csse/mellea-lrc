@@ -6,7 +6,12 @@ import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from mellea_lrc.model.citations.docket_review import DocketReviewDecision, DocketReviewResult
+from mellea_lrc.model.citations.docket_review import (
+    COURTLISTENER_REVIEW,
+    GOVINFO_REVIEW,
+    DocketReviewDecision,
+    DocketReviewResult,
+)
 from mellea_lrc.model.citations.fields.base import current_reading
 
 if TYPE_CHECKING:
@@ -69,6 +74,10 @@ class MelleaDocketReviewer:
             validate=context.validate_decision,
             max_attempts=self.max_attempts,
             max_tokens=self.max_tokens,
+            review_key=(
+                COURTLISTENER_REVIEW if context.provider == "courtlistener" else GOVINFO_REVIEW,
+                context.root.id,
+            ),
         )
         return DocketReviewResult(decision=decision, failure_reason=failure, attempts=attempts)
 

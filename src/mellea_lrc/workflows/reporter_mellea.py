@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 from mellea_lrc.model.citations.fields.base import current_reading
 from mellea_lrc.model.citations.fields.court import Court
 from mellea_lrc.model.citations.reporter_review import (
+    AMBIGUOUS_REVIEW,
+    UNIQUE_REVIEW,
     ReporterReviewDecision,
     ReporterReviewResult,
 )
@@ -76,6 +78,7 @@ class MelleaReporterReviewer:
             validate=context.validate_decision,
             max_attempts=self.max_attempts,
             max_tokens=self.max_tokens,
+            review_key=(UNIQUE_REVIEW if len(context.candidates) == 1 else AMBIGUOUS_REVIEW, context.root.id),
         )
         return ReporterReviewResult(decision=decision, failure_reason=failure, attempts=attempts)
 

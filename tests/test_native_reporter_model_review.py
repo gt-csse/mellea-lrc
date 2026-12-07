@@ -175,8 +175,9 @@ def test_admitted_root_needs_no_model_or_configuration(monkeypatch):
     assert len(result.substage_runs) == len(source.substage_runs) + 2
 
 
-def test_mellea_requirement_reports_bad_json_and_missing_evidence(monkeypatch):
+def test_mellea_requirement_reports_bad_json_and_missing_evidence(monkeypatch, tmp_path):
     from mellea_lrc import llm
+    from mellea_lrc.llm.journal import ReviewJournal
 
     source = _sources(_candidate(date_filed="1999"))
     context = ReporterReviewContext.from_document(source, source.roots[0])
@@ -208,7 +209,15 @@ def test_mellea_requirement_reports_bad_json_and_missing_evidence(monkeypatch):
 
     monkeypatch.setattr(llm, "run_instruct_ivr", fake_instruct)
     reviewer = MelleaReporterReviewer(session=object())
-    result = asyncio.run(reviewer(context))
+    with ReviewJournal(tmp_path, run_fingerprint="same source and validated settings"):
+        result = asyncio.run(reviewer(context))
+
+    async def unexpected_request(*args, **kwargs):
+        pytest.fail("A complete saved reporter review must replay before a model request")
+
+    monkeypatch.setattr(llm, "run_instruct_ivr", unexpected_request)
+    with ReviewJournal(tmp_path, run_fingerprint="same source and validated settings"):
+        assert asyncio.run(MelleaReporterReviewer(session=object())(context)) == result
     assert result.decision.date.result is MatchResult.MISMATCH
     assert len(result.attempts) == 3
     assert "both have evidence" in result.attempts[1].failures[0]
