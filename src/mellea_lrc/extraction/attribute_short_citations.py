@@ -5,8 +5,8 @@ import re
 from mellea_lrc.extraction.discover_short_citations import SUBSTAGE as DISCOVERY
 from mellea_lrc.extraction.form_roots import SUBSTAGE as ROOTS
 from mellea_lrc.matching.literal_to_regex import fuzzy_literal
+from mellea_lrc.model.citation_chronology import citation_chronology
 from mellea_lrc.model.citations import (
-    CitationVariant,
     FullCitation,
     FullReporterCitation,
     IdCitation,
@@ -17,22 +17,11 @@ from mellea_lrc.model.citations.fields.base import current_reading
 from mellea_lrc.model.citations.history import latest
 from mellea_lrc.model.citations.short import ShortCitation
 from mellea_lrc.model.document import Document
-from mellea_lrc.parsing.events import events
 
 SUBSTAGE = "attribute_short_citations"
 
 _NAME_PREFIX = re.compile(r"(?P<name>[A-Z][\w.'’&/-]*(?:\s+[\w.'’&/-]+){0,12})\s*[,(]\s*$")
 _SIGNAL = re.compile(r"(?:See(?:\s+also)?|But\s+see|Cf\.|Accord|Compare)\s+", re.I)
-
-
-def _chronology(document: Document) -> list[tuple[int, int, CitationVariant | None]]:
-    """Keep recognized citations without a native occurrence as barriers."""
-    stream = [(item.site_span.start, item.site_span.end, item) for item in document.citations]
-    for event in events(document.text):
-        start, end = event.span()
-        if not any(item.site_span.start <= start < item.site_span.end for item in document.citations):
-            stream.append((start, end, None))
-    return sorted(stream, key=lambda item: (item[0], item[1]))
 
 
 def _record_name(citation: FullCitation, root_id: str, names: dict[str, set[str]]) -> None:
@@ -125,7 +114,7 @@ def attribute_short_citations(document: Document) -> Document:
     reporters: dict[tuple[int, str], set[str]] = {}
     prior_root: str | None = None
     prior_end = 0
-    for start, end, citation in _chronology(document):
+    for start, end, citation in citation_chronology(document.text, document.citations):
         if citation is None:
             prior_root = None
         elif isinstance(citation, FullCitation):

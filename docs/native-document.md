@@ -394,3 +394,9 @@ Pass a CourtListener `client` or a `checkpoint` callback as needed. Resuming the
 After retrieving reporter root opinions, call `mellea_lrc.workflows.index_reporter_root_opinion_pages` to render each writing and save its page or paragraph markers. Indexed spans refer to the saved rendered text. The index identifies which original CourtListener text format it uses and keeps separate reporter namespaces where the source marks them.
 
 The workflow also retains writings supplied as plain text or returned without pagination. It can infer an edition from the selected cluster's reporter citations when exactly one citation fits the observed labels. The saved page index retains the retrieval node and can be replayed through the usual document checkpoint API.
+
+## Resolve citation pinpoints to indexed pages
+
+After indexing reporter-root opinions, call `mellea_lrc.workflows.resolve_reporter_citation_pages`. The workflow uses each attached occurrence's written locator and pinpoint. An `Id.` can inherit a pinpoint from the immediately preceding same-root citation. An intervening authority breaks that chain.
+
+The checkpoint records the root index, original field readings, and candidate writings for each requested label. A label with one confirmed candidate resolves directly. Multiple writings, unconfirmed namespaces, and missing labels remain available for later review. Oversized ranges retain a separate outcome and the original reading.
