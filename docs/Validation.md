@@ -266,3 +266,23 @@ commits cluster results before retrieving dockets, so resuming from that
 checkpoint reuses the exact lookup responses. Lookup misses, unnormalizable
 locators, and unavailable linked dockets are distinct from a provider failure.
 The saved evidence is the input to subsequent citation identity comparisons.
+
+## Retrieve locator body evidence
+
+Call `retrieve_locator_body_evidence()` from
+`mellea_lrc.workflows.retrieve_locator_body_evidence` after the native lookup
+reviews. It searches CourtListener opinions and RECAP filings and GovInfo's
+USCOURTS opinions for each unresolved root's written locator. Each provider
+checkpoint saves the search pages, bounded excerpts grounded in fetched text,
+and any retrieval limits or failures. A provider cooldown defers remaining
+requests on that provider. The workflow can accept fixture clients and a
+checkpoint callback. To retry a completed provider checkpoint after a cooldown,
+rewind to the preceding checkpoint once the provider is available.
+
+Pass `retrospective_date` to restrict evidence to bodies with a precise issue
+date on or before that cutoff. GovInfo checks the granule's date before
+fetching its PDF. CourtListener distinguishes the issue date of an opinion or
+filing from the date of its parent case. Raw search pages remain available for
+inspection. Only eligible fetched excerpts enter the `BodySearch.evidence`
+records prepared for review. The lookup records, field readings, and identity
+judgments remain available at their original checkpoints.

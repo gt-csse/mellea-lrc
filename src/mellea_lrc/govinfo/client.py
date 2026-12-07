@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
-from typing import Any
-from urllib.parse import quote, quote_plus, urlsplit
+from typing import Any, Literal
+from urllib.parse import parse_qs, quote, quote_plus, urlsplit
 
 import requests
+
+from mellea_lrc.core.http import retry_after_seconds as _retry_after
 
 DEFAULT_BASE_URL = "https://api.govinfo.gov/"
 DEFAULT_TIMEOUT_SECONDS = 45.0
 _USER_AGENT = "mellea-lrc (+https://github.com/gt-csse/mellea-lrc)"
+_RESOURCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*", re.ASCII)
+_MAX_PDF_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +102,16 @@ class GovInfoSearchPage:
     next_offset_mark: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class GovInfoGranulesPage:
+    """One sanitized page of individually retrievable GovInfo granules."""
+
+    raw_json: dict[str, Any]
+    granules: tuple[dict[str, Any], ...]
+    count: int
+    next_offset_mark: str | None
+
+
 class GovInfoClient:
     """Search GovInfo packages with opaque offset marks."""
 
@@ -107,10 +120,19 @@ class GovInfoClient:
         self.session = session if session is not None else requests.Session()
         self._owns_session = session is None
 
-    def search(self, query: str, *, offset_mark: str = "*", page_size: int = 100) -> GovInfoSearchPage:
+    def search(
+        self,
+        query: str,
+        *,
+        offset_mark: str = "*",
+        page_size: int = 100,
+        result_level: Literal["package", "default"] = "package",
+    ) -> GovInfoSearchPage:
         """Run one package-level POST search and keep the original result envelope."""
         if not query.strip() or not offset_mark or type(page_size) is not int or not 1 <= page_size <= 100:
             raise ValueError("GovInfo search needs a query, an offset mark, and a page size from 1 to 100")
+        if result_level not in {"package", "default"}:
+            raise ValueError("GovInfo result level must be package or default")
         api_key = self.config.api_key
         url = self.config.base_url.rstrip("/") + "/search"
         try:
@@ -121,7 +143,7 @@ class GovInfoClient:
                     "query": query,
                     "pageSize": page_size,
                     "offsetMark": offset_mark,
-                    "resultLevel": "package",
+                    "resultLevel": result_level,
                     "sorts": [{"field": "score", "sortOrder": "DESC"}],
                 },
                 headers={"Accept": "application/json", "User-Agent": _USER_AGENT},
@@ -181,26 +203,137 @@ class GovInfoClient:
         next_mark = mark if isinstance(mark, str) and mark and mark == raw.get("offsetMark") else None
         return GovInfoSearchPage(raw, tuple(raw["results"]), count, next_mark)
 
+    def list_granules(
+        self, package_id: str, *, offset_mark: str = "*", page_size: int = 100
+    ) -> GovInfoGranulesPage:
+        """List a package's granules using the configured GovInfo origin."""
+        package = _path_id(package_id)
+        if not offset_mark or type(page_size) is not int or not 1 <= page_size <= 100:
+            raise ValueError("Granule listing needs an offset mark and page size from 1 to 100")
+        path = f"packages/{package}/granules"
+        raw = self._get_json(path, params={"offsetMark": offset_mark, "pageSize": page_size})
+        granules, count = raw.get("granules"), raw.get("count")
+        if (
+            not isinstance(granules, list)
+            or any(not isinstance(item, dict) for item in granules)
+            or type(count) is not int
+            or count < 0
+        ):
+            raise GovInfoError("GovInfo returned an invalid granule page", failure_type="invalid_payload")
+        next_page = raw.get("nextPage")
+        mark = None
+        if next_page is not None:
+            values = (
+                parse_qs(urlsplit(next_page).query).get("offsetMark", [])
+                if isinstance(next_page, str)
+                else []
+            )
+            if len(values) != 1 or not values[0] or "[redacted]" in values[0]:
+                raise GovInfoError(
+                    "GovInfo returned an invalid granule offset mark", failure_type="invalid_pagination"
+                )
+            mark = values[0]
+        return GovInfoGranulesPage(raw, tuple(granules), count, mark)
+
+    def get_granule_summary(self, package_id: str, granule_id: str) -> dict[str, Any]:
+        """Fetch one granule summary before downloading any body text."""
+        path = _granule_path(package_id, granule_id)
+        raw = self._get_json(f"{path}/summary")
+        if raw.get("packageId") != package_id or raw.get("granuleId") != granule_id:
+            raise GovInfoError("GovInfo returned a different granule summary", failure_type="invalid_payload")
+        return raw
+
+    def download_granule_pdf(self, package_id: str, granule_id: str) -> bytes:
+        """Download one bounded PDF using validated package and granule identifiers."""
+        path = _granule_path(package_id, granule_id)
+        with self._get(f"{path}/pdf", accept="application/pdf", stream=True) as response:
+            body = bytearray()
+            try:
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if len(body) + len(chunk) > _MAX_PDF_BYTES:
+                        raise GovInfoError(
+                            "GovInfo granule exceeds the PDF size limit", failure_type="pdf_size_limit"
+                        )
+                    body.extend(chunk)
+            except requests.RequestException as exc:
+                raise GovInfoError(
+                    "GovInfo PDF download was interrupted",
+                    failure_type="transport_error",
+                    upstream_detail=str(exc),
+                    api_key=self.config.api_key,
+                ) from None
+        return bytes(body)
+
+    def _get_json(self, path: str, *, params: dict[str, str | int] | None = None) -> dict[str, Any]:
+        with self._get(path, params=params) as response:
+            try:
+                payload = response.json()
+            except ValueError:
+                raise GovInfoError(
+                    "GovInfo returned invalid JSON",
+                    failure_type="invalid_json",
+                    url=response.url,
+                    api_key=self.config.api_key,
+                ) from None
+        if not isinstance(payload, dict):
+            raise GovInfoError("GovInfo returned a non-object response", failure_type="invalid_payload")
+        return _redact(payload, self.config.api_key)
+
+    def _get(
+        self,
+        path: str,
+        *,
+        params: dict[str, str | int] | None = None,
+        accept: str = "application/json",
+        stream: bool = False,
+    ) -> requests.Response:
+        key = self.config.api_key
+        url = f"{self.config.base_url.rstrip('/')}/{path}"
+        try:
+            response = self.session.get(
+                url,
+                params={**(params or {}), "api_key": key},
+                headers={"Accept": accept, "User-Agent": _USER_AGENT},
+                timeout=self.config.timeout_seconds,
+                allow_redirects=False,
+                stream=stream,
+            )
+        except requests.RequestException as exc:
+            raise GovInfoError(
+                "GovInfo request failed before a response was received",
+                failure_type="transport_error",
+                url=url,
+                upstream_detail=str(exc),
+                api_key=key,
+            ) from None
+        if response.status_code >= 300:
+            error = GovInfoError(
+                f"GovInfo request returned HTTP {response.status_code}",
+                failure_type="http_error",
+                upstream_status_code=response.status_code,
+                url=response.url or url,
+                upstream_detail=None if stream else _response_detail(response),
+                retry_after_seconds=_retry_after(response.headers.get("Retry-After")),
+                api_key=key,
+            )
+            response.close()
+            raise error
+        return response
+
     def close(self) -> None:
         """Close the HTTP session created by this client."""
         if self._owns_session:
             self.session.close()
 
 
-def _retry_after(value: str | None) -> float | None:
-    if value is None:
-        return None
-    try:
-        seconds = float(value)
-        return seconds if math.isfinite(seconds) and seconds >= 0 else None
-    except ValueError:
-        try:
-            date = parsedate_to_datetime(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if date.tzinfo is None:
-            date = date.replace(tzinfo=UTC)
-        return max(0.0, (date - datetime.now(UTC)).total_seconds())
+def _path_id(value: str) -> str:
+    if not _RESOURCE_ID.fullmatch(value):
+        raise ValueError("GovInfo resource identifier has an invalid path character")
+    return value
+
+
+def _granule_path(package_id: str, granule_id: str) -> str:
+    return f"packages/{_path_id(package_id)}/granules/{_path_id(granule_id)}"
 
 
 def _redact(value: Any, key: str) -> Any:

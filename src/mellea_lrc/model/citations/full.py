@@ -6,6 +6,7 @@ from typing import Self
 
 from pydantic import model_validator
 
+from mellea_lrc.model.citations.body_evidence import BODY_SUBSTAGES, BodySearch
 from mellea_lrc.model.citations.citation import Citation
 from mellea_lrc.model.citations.fields import CourtField, DateField
 from mellea_lrc.model.citations.fields.base import NotStatedField
@@ -24,6 +25,27 @@ class FullCitation(Citation):
     colocation_id: tuple[RelationshipUpdate[str | None], ...] = ()
     root_id: tuple[RelationshipUpdate[str | None], ...] = ()
     identity_judgments: tuple[IdentityJudgment, ...] = ()
+    body_searches: tuple[BodySearch, ...] = ()
+
+    def with_body_search(self, search: BodySearch) -> Self:
+        """Record one provider's locator evidence under its retrieval node."""
+        if search.node_id != self._decision_node_id():
+            raise ValueError("Body search must point to its current decision node")
+        return self._with_log(body_searches=(*self.body_searches, search))
+
+    @model_validator(mode="after")
+    def _validate_body_searches(self) -> Self:
+        if not self.body_searches:
+            return self
+        substages = {node.id: node.substage for node in self.nodes}
+        searches = self.body_searches
+        if len({item.source for item in searches}) != len(searches):
+            raise ValueError("Only one locator body search can use each evidence source")
+        if any(substages.get(item.node_id) != BODY_SUBSTAGES[item.source] for item in searches):
+            raise ValueError("Body search must retain its source-specific decision node")
+        if len({item.retrospective_date for item in searches}) > 1:
+            raise ValueError("Body searches for the same citation need the same retrospective cutoff")
+        return self
 
     def with_identity_judgment(self, verdict: IdentityVerdict, *, basis: IdentityBasis | None = None) -> Self:
         """Append a verdict under its decision node."""

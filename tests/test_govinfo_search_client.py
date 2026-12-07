@@ -101,3 +101,47 @@ def test_invalid_page_diagnostics_redact_credentials():
 
     assert caught.value.failure_type == "invalid_payload"
     assert caught.value.upstream_detail["results"] == [{"echo": "[redacted]"}]
+
+
+def test_granule_requests_use_only_validated_ids_and_configured_origin():
+    package = "USCOURTS-mad-1_20-cv-12345"
+    granule = f"{package}-0"
+
+    class GranuleSession:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, **kwargs):
+            self.calls.append((url, kwargs))
+            if url.endswith("/summary"):
+                response = _response({"packageId": package, "granuleId": granule, "dateIssued": "2021-08-01"})
+            elif url.endswith("/pdf"):
+                response = _response({})
+                response._content = b"%PDF-1.4"
+            else:
+                response = _response(
+                    {
+                        "count": 2,
+                        "granules": [{"granuleId": granule}],
+                        "nextPage": "https://untrusted.example/path?offsetMark=opaque",
+                    }
+                )
+            response._content_consumed = True
+            return response
+
+    session = GranuleSession()
+    client = GovInfoClient(GovInfoConfig(api_key=_KEY), session=session)
+    page = client.list_granules(package)
+    assert page.next_offset_mark == "opaque"
+    assert client.get_granule_summary(package, granule)["dateIssued"] == "2021-08-01"
+    assert client.download_granule_pdf(package, granule) == b"%PDF-1.4"
+    assert [url for url, _ in session.calls] == [
+        f"https://api.govinfo.gov/packages/{package}/granules",
+        f"https://api.govinfo.gov/packages/{package}/granules/{granule}/summary",
+        f"https://api.govinfo.gov/packages/{package}/granules/{granule}/pdf",
+    ]
+    assert all(options["allow_redirects"] is False for _, options in session.calls)
+    assert session.calls[-1][1]["stream"] is True
+    with pytest.raises(ValueError, match="invalid path character"):
+        client.download_granule_pdf(package, "..%2Fpublisher")
+    assert len(session.calls) == 3

@@ -10,6 +10,7 @@ from urllib.parse import urljoin
 import requests
 from pydantic import ValidationError
 
+from mellea_lrc.core.http import retry_after_seconds
 from mellea_lrc.courtlistener.citation_lookup import normalize_citation_lookup_payload
 from mellea_lrc.courtlistener.docket import normalize_docket_payload
 from mellea_lrc.courtlistener.opinion import normalize_opinion_payload
@@ -53,6 +54,7 @@ class CourtListenerError(RuntimeError):
         retryable: bool = False,
         url: str | None = None,
         upstream_detail: Any = None,
+        retry_after: float | None = None,
     ) -> None:
         """Initialize the error with its message and structured failure details."""
         super().__init__(message)
@@ -62,6 +64,7 @@ class CourtListenerError(RuntimeError):
         self.retryable = retryable
         self.url = url
         self.upstream_detail = upstream_detail
+        self.retry_after_seconds = retry_after
 
 
 class CourtListenerClient(CourtListenerServiceClient):
@@ -163,6 +166,28 @@ class CourtListenerClient(CourtListenerServiceClient):
                 url=response.url,
                 upstream_detail=exc.errors(include_url=False),
             ) from exc
+
+    def get_opinion_body_record(self, opinion_id: str) -> dict[str, Any]:
+        """Fetch source text and date fields from one opinion resource."""
+        return self._get_body_record("opinions", opinion_id)
+
+    def get_recap_document(self, recap_document_id: str) -> dict[str, Any]:
+        """Fetch text and entry date fields from one RECAP document resource."""
+        return self._get_body_record("recap-documents", recap_document_id)
+
+    def _get_body_record(self, resource: str, resource_id: str) -> dict[str, Any]:
+        if not resource_id.isascii() or not resource_id.isdecimal():
+            raise ValueError("CourtListener body resource ID must be decimal")
+        response = self._send_resource(resource, resource_id)
+        payload = self._response_payload(response)
+        if not isinstance(payload, dict):
+            raise CourtListenerError(
+                "CourtListener body resource returned a non-object response",
+                failure_type="upstream_invalid_response",
+                upstream_status_code=response.status_code,
+                url=response.url,
+            )
+        return payload
 
     def _send_citation_lookup(self, data: dict[str, str]) -> requests.Response:
         """POST one exact citation lookup without altering its established contract."""
@@ -301,6 +326,7 @@ def _courtlistener_http_error(response: requests.Response) -> CourtListenerError
         retryable=failure_type in {"api_limit", "upstream_error"},
         url=response.url,
         upstream_detail=_response_detail(response),
+        retry_after=retry_after_seconds(getattr(response, "headers", {}).get("Retry-After")),
     )
 
 
