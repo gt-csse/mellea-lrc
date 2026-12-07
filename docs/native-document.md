@@ -374,3 +374,9 @@ The saved checkpoint is reusable with the same selection of roots. The fallback 
 After reporter identity checking, call `mellea_lrc.workflows.retrieve_reporter_root_opinions` to prepare opinions for content review. It follows the cluster selected by the saved rule or model decision and retrieves each distinct linked writing, including concurrences and dissents. The checkpoint keeps the original text formats and records unavailable or empty writings. A reporter root needs a numeric CourtListener cluster ID for this step.
 
 Pass a CourtListener `client` or a `checkpoint` callback as needed. Resuming the saved retrieval with the same identity decisions reuses its evidence. If identity decisions change, rewind before opinion retrieval and run the step at the updated identity checkpoint.
+
+## Index pages in retrieved opinions
+
+After retrieving reporter root opinions, call `mellea_lrc.workflows.index_reporter_root_opinion_pages` to render each writing and save its page or paragraph markers. Indexed spans refer to the saved rendered text. The index identifies which original CourtListener text format it uses and keeps separate reporter namespaces where the source marks them.
+
+The workflow also retains writings supplied as plain text or returned without pagination. It can infer an edition from the selected cluster's reporter citations when exactly one citation fits the observed labels. The saved page index retains the retrieval node and can be replayed through the usual document checkpoint API.

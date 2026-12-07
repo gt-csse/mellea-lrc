@@ -20,6 +20,7 @@ class CourtListenerOpinionClusterCitationPayload(BaseModel):
     volume: str
     reporter: str
     page: str
+    cite_type: str | None = Field(default=None, validation_alias=AliasChoices("cite_type", "citation_type"))
 
     def to_domain(self) -> CourtListenerOpinionClusterCitation:
         """Convert the external citation to a stable domain value."""
@@ -27,6 +28,7 @@ class CourtListenerOpinionClusterCitationPayload(BaseModel):
             volume=self.volume,
             reporter=self.reporter,
             page=self.page,
+            cite_type=self.cite_type,
         )
 
 

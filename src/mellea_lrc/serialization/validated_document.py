@@ -327,6 +327,7 @@ def _deserialize_cluster(value: object) -> CourtListenerOpinionCluster:
                 volume=_required_string(item.get("volume"), name="cluster.citations.volume"),
                 reporter=_required_string(item.get("reporter"), name="cluster.citations.reporter"),
                 page=_required_string(item.get("page"), name="cluster.citations.page"),
+                cite_type=_optional_string(item.get("cite_type"), name="cluster.citations.cite_type"),
             )
             for value in require_list(payload.get("citations", []), name="cluster.citations")
             for item in (require_mapping(value, name="cluster citation"),)

@@ -27,6 +27,7 @@ class CourtListenerOpinionClusterCitation:
     volume: str
     reporter: str
     page: str
+    cite_type: str | None = field(default=None, metadata={"omit_when_none": True})
 
 
 @dataclass(frozen=True, slots=True)

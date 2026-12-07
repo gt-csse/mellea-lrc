@@ -35,6 +35,7 @@ from mellea_lrc.model.citations.reporter_opinion import (
     REPORTER_OPINION_RETRIEVAL,
     ReporterRootOpinionRetrieval,
 )
+from mellea_lrc.model.citations.reporter_pages import OPINION_PAGE_INDEX, ReporterRootOpinionPageIndex
 from mellea_lrc.model.citations.reporter_review import AMBIGUOUS_REVIEW, UNIQUE_REVIEW, ReporterModelReview
 from mellea_lrc.model.span import Span
 
@@ -51,6 +52,7 @@ class FullReporterCitation(FullCitation):
     reporter_exact_ambiguity_resolution: ReporterExactAmbiguityResolution | None = None
     reporter_model_review: ReporterModelReview | None = None
     reporter_root_opinion_retrieval: ReporterRootOpinionRetrieval | None = None
+    reporter_root_opinion_page_index: ReporterRootOpinionPageIndex | None = None
     case_name_judgments: tuple[ReporterExactCaseNameJudgment, ...] = ()
     court_judgments: tuple[ReporterExactCourtJudgment, ...] = ()
     date_judgments: tuple[ReporterExactDateJudgment, ...] = ()
@@ -111,6 +113,14 @@ class FullReporterCitation(FullCitation):
         if self.reporter_root_opinion_retrieval is not None:
             raise ValueError("Reporter root opinions have already been retrieved")
         return self._with_log(reporter_root_opinion_retrieval=result)
+
+    def with_reporter_root_opinion_page_index(self, result: ReporterRootOpinionPageIndex) -> Self:
+        """Bind a page index to the existing saved opinion retrieval."""
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Opinion page index must point to its decision node")
+        if self.reporter_root_opinion_page_index is not None:
+            raise ValueError("Reporter root opinion pages have already been indexed")
+        return self._with_log(reporter_root_opinion_page_index=result)
 
     def selected_reporter_cluster(
         self, judgment: IdentityJudgment
@@ -387,4 +397,35 @@ class FullReporterCitation(FullCitation):
             or cluster.sub_opinion_ids != retrieval.sub_opinion_ids
         ):
             raise ValueError("Opinion retrieval must preserve the selected cluster and its subopinions")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_reporter_page_index(self) -> Self:
+        index = self.reporter_root_opinion_page_index
+        if index is None:
+            return self
+        retrieval = self.reporter_root_opinion_retrieval
+        if retrieval is None or (retrieval.node_id, retrieval.cluster_id) != (
+            index.retrieval_node_id,
+            index.cluster_id,
+        ):
+            raise ValueError("Opinion page index must belong to the saved retrieval")
+        positions = {node.id: position for position, node in enumerate(self.nodes)}
+        position = positions[index.node_id]
+        if self.nodes[position].substage != OPINION_PAGE_INDEX or position <= positions[retrieval.node_id]:
+            raise ValueError("Opinion page index must follow retrieval at the indexing substage")
+        if tuple(item.opinion_id for item in index.opinions) != tuple(
+            item.opinion_id for item in retrieval.opinions
+        ):
+            raise ValueError("Opinion page index must preserve every retrieved writing in source order")
+        for indexed, retrieved in zip(index.opinions, retrieval.opinions, strict=True):
+            if indexed.text_field is None:
+                if retrieved.text_field is not None:
+                    raise ValueError("An indexed writing with saved text must identify its format")
+                continue
+            saved = getattr(retrieved.response, indexed.text_field, None)
+            if not saved or not saved.strip():
+                raise ValueError("An indexed writing must use an available saved format")
+            if indexed.text_field == "plain_text" and indexed.text != saved:
+                raise ValueError("Indexed plain text must preserve the saved source exactly")
         return self
