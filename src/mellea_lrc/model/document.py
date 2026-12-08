@@ -15,7 +15,14 @@ from mellea_lrc.model.citations.full_docket import FullDocketCitation
 from mellea_lrc.model.citations.history import latest
 from mellea_lrc.model.citations.short import ShortCitation
 from mellea_lrc.model.colocation import Colocation
-from mellea_lrc.model.execution import GROW_ROOTS_RUNS, CheckpointRun, grow_roots_runs
+from mellea_lrc.model.docket_locator_review import DocketLocatorReview
+from mellea_lrc.model.execution import (
+    DOCKET_LOCATOR_REVIEW_SUBSTAGE,
+    GROW_ROOTS_RUNS,
+    GROW_ROOTS_STAGES,
+    CheckpointRun,
+    grow_roots_runs,
+)
 from mellea_lrc.model.preprocessed_document import PreprocessedDocument
 from mellea_lrc.model.reporter_resolution_validation import validate_reporter_page_resolutions
 
@@ -27,6 +34,7 @@ class Document(PreprocessedDocument):
 
     citations: tuple[CitationVariant, ...] = ()
     runs: tuple[CheckpointRun, ...] = ()
+    docket_locator_reviews: tuple[DocketLocatorReview, ...] = ()
 
     @classmethod
     def from_preprocessed(cls, source: PreprocessedDocument) -> Self:
@@ -74,12 +82,15 @@ class Document(PreprocessedDocument):
 
     def _pending_substages(self) -> set[str]:
         completed = set(self.substage_runs)
-        return {
+        pending = {
             node.substage
             for citation in self.citations
             for node in citation.nodes
             if node.substage not in completed
         }
+        if self.docket_locator_reviews and DOCKET_LOCATOR_REVIEW_SUBSTAGE not in completed:
+            pending.add(DOCKET_LOCATOR_REVIEW_SUBSTAGE)
+        return pending
 
     def add_citation(self, citation: CitationVariant) -> Self:
         """Add one grounded occurrence in source order without changing this document."""
@@ -164,7 +175,14 @@ class Document(PreprocessedDocument):
             if count:
                 citations.append(citation._through_node_count(count))
         return type(self).model_validate(
-            {**self.model_dump(mode="python"), "citations": tuple(citations), "runs": runs}
+            {
+                **self.model_dump(mode="python"),
+                "citations": tuple(citations),
+                "runs": runs,
+                "docket_locator_reviews": (
+                    self.docket_locator_reviews if DOCKET_LOCATOR_REVIEW_SUBSTAGE in included else ()
+                ),
+            }
         )
 
     @field_validator("citations", mode="before")
@@ -210,6 +228,49 @@ class Document(PreprocessedDocument):
                 if position < previous:
                     raise ValueError("Citation nodes cannot move backward across substage runs")
                 previous = position
+        return self
+
+    @model_validator(mode="after")
+    def _validate_docket_locator_reviews(self) -> Self:
+        hunt = DOCKET_LOCATOR_REVIEW_SUBSTAGE
+        ordered_rules = GROW_ROOTS_STAGES[0].substages
+        if hunt in self.substage_runs:
+            if self.substage_runs[:3] != (*ordered_rules, hunt):
+                raise ValueError("Docket locator review must follow both rule locator steps")
+        elif not self.docket_locator_reviews:
+            return self
+        elif self.substage_runs != ordered_rules or self.stage_runs:
+            raise ValueError("Pending docket locator reviews must precede the discovery boundary")
+
+        discovered = {}
+        for citation in self.citations:
+            if citation.nodes[0].substage != hunt:
+                continue
+            if not isinstance(citation, FullDocketCitation):
+                raise ValueError("Docket locator review can discover only full docket citations")
+            discovered[citation.id] = citation.locator[0]
+        prior = tuple(
+            citation.site_span for citation in self.citations if citation.nodes[0].substage in ordered_rules
+        )
+        accepted = set()
+        previous_end = 0
+        for review in self.docket_locator_reviews:
+            review.validate_source(self.text)
+            if review.locator_span.start < previous_end or any(
+                review.locator_span.overlaps(span) for span in prior
+            ):
+                raise ValueError("Docket locator reviews must be ordered and avoid earlier locator spans")
+            previous_end = review.locator_span.end
+            if review.accepted:
+                locator = discovered.get(review.citation_id)
+                if locator is None or (locator.span, locator.number_span) != (
+                    review.locator_span,
+                    review.number_span,
+                ):
+                    raise ValueError("An accepted docket review must ground its discovered citation")
+                accepted.add(review.citation_id)
+        if accepted != discovered.keys():
+            raise ValueError("Every model-discovered docket citation needs an accepted site review")
         return self
 
     @model_validator(mode="after")
