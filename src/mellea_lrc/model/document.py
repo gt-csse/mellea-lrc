@@ -58,7 +58,7 @@ class Document(PreprocessedDocument):
 
     @property
     def short_citations(self) -> tuple[ShortCitationVariant, ...]:
-        """Written short reporter, Id., and supra occurrences in source order."""
+        """Written short-form occurrences in source order."""
         return tuple(citation for citation in self.citations if isinstance(citation, ShortCitation))
 
     @property
