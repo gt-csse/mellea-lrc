@@ -6,7 +6,13 @@ from typing import Self
 
 from pydantic import model_validator
 
-from mellea_lrc.model.citations.body_evidence import BODY_SUBSTAGES, BodySearch
+from mellea_lrc.matching.review_grounding import quote_matches
+from mellea_lrc.model.citations.body_evidence import (
+    BODY_REVIEW,
+    BODY_SUBSTAGES,
+    BodyCorroborationReview,
+    BodySearch,
+)
 from mellea_lrc.model.citations.citation import Citation
 from mellea_lrc.model.citations.fields import CourtField, DateField
 from mellea_lrc.model.citations.fields.base import NotStatedField
@@ -26,12 +32,25 @@ class FullCitation(Citation):
     root_id: tuple[RelationshipUpdate[str | None], ...] = ()
     identity_judgments: tuple[IdentityJudgment, ...] = ()
     body_searches: tuple[BodySearch, ...] = ()
+    body_review: BodyCorroborationReview | None = None
 
     def with_body_search(self, search: BodySearch) -> Self:
         """Record one provider's locator evidence under its retrieval node."""
         if search.node_id != self._decision_node_id():
             raise ValueError("Body search must point to its current decision node")
         return self._with_log(body_searches=(*self.body_searches, search))
+
+    def with_body_review(self, review: BodyCorroborationReview) -> Self:
+        if self.body_review is not None or review.node_id != self._decision_node_id():
+            raise ValueError("Record one body review under its own decision node")
+        verdict = review.decision.identity_verdict if review.decision is not None else None
+        judgments = self.identity_judgments
+        if verdict is not None:
+            judgments = (
+                *judgments,
+                IdentityJudgment(node_id=review.node_id, verdict=verdict, basis=IdentityBasis.THIRD_PARTY),
+            )
+        return self._with_log(body_review=review, identity_judgments=judgments)
 
     @model_validator(mode="after")
     def _validate_body_searches(self) -> Self:
@@ -45,6 +64,51 @@ class FullCitation(Citation):
             raise ValueError("Body search must retain its source-specific decision node")
         if len({item.retrospective_date for item in searches}) > 1:
             raise ValueError("Body searches for the same citation need the same retrospective cutoff")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_body_review(self) -> Self:
+        review = self.body_review
+        if review is None:
+            return self
+        nodes = {node.id: (index, node.substage) for index, node in enumerate(self.nodes)}
+        position, substage = nodes.get(review.node_id, (-1, ""))
+        if (
+            substage != BODY_REVIEW
+            or not self.body_searches
+            or any(nodes[search.node_id][0] >= position for search in self.body_searches)
+        ):
+            raise ValueError("Body review must follow its saved provider evidence")
+
+        decision = review.decision
+        verdict = decision.identity_verdict if decision is not None else None
+        judgments = tuple(item for item in self.identity_judgments if item.node_id == review.node_id)
+        expected = (
+            (IdentityJudgment(node_id=review.node_id, verdict=verdict, basis=IdentityBasis.THIRD_PARTY),)
+            if verdict is not None
+            else ()
+        )
+        if judgments != expected:
+            raise ValueError("Body identity judgment must match its saved review")
+        if decision is None or decision.source is None:
+            return self
+
+        search = next((search for search in self.body_searches if search.source is decision.source), None)
+        index = decision.evidence_index
+        if search is None or index is None or not 0 <= index < len(search.evidence):
+            raise ValueError("Body review needs a valid evidence index in its selected source")
+        evidence = search.evidence[index]
+        quote = review.quote_span
+        assert quote is not None and decision.citation_quote is not None
+        if (
+            not quote.start <= evidence.anchor_span.start < evidence.anchor_span.end <= quote.end
+            or not _exact_body_quote(evidence.excerpt, quote, decision.citation_quote)
+        ):
+            raise ValueError("Body review quote must include the selected excerpt's locator")
+        if review.context_span is not None:
+            assert decision.context_quote is not None
+            if not _exact_body_quote(evidence.excerpt, review.context_span, decision.context_quote):
+                raise ValueError("Body review context must retain its exact source span")
         return self
 
     def with_identity_judgment(self, verdict: IdentityVerdict, *, basis: IdentityBasis | None = None) -> Self:
@@ -104,3 +168,10 @@ class FullCitation(Citation):
     def with_date_not_stated(self) -> Self:
         reading = NotStatedField(node_id=self._decision_node_id())
         return self._with_log(date=(*self.date, reading))
+
+
+def _exact_body_quote(excerpt: str, span: Span, proposed: str) -> bool:
+    saved = excerpt[span.start : span.end]
+    return span.start < span.end <= len(excerpt) and any(
+        match.span() == (0, len(saved)) for match in quote_matches(proposed, saved)
+    )

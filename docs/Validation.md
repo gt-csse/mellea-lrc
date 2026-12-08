@@ -286,3 +286,18 @@ filing from the date of its parent case. Raw search pages remain available for
 inspection. Only eligible fetched excerpts enter the `BodySearch.evidence`
 records prepared for review. The lookup records, field readings, and identity
 judgments remain available at their original checkpoints.
+
+### Native root identity workflow
+
+`mellea_lrc.workflows.validate_root_identities.validate_root_identities` runs
+exact reporter lookup, docket lookup with GovInfo fallback, and independent body
+corroboration from a grouped native document. Supply `checkpoint` to retain
+each completed substage and resume from that document. Keep the same
+`retrospective_date` when resuming body review.
+
+Body corroboration reviews unresolved roots using bounded excerpts from the
+saved searches. The model sees eligible text with its source and locator span.
+It returns a grounded citation, any filing corrections, and a judgment or
+declines to select an excerpt. Failed and skipped reviews retain their own
+outcomes. Accepted body judgments carry a third-party evidence basis. Original
+opinion retrieval uses the authority selected by direct lookup.
