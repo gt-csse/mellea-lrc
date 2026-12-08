@@ -11,7 +11,7 @@ from mellea_lrc.courtlistener import (
 )
 from mellea_lrc.extraction import attribute_short_citations, discover_short_citations
 from mellea_lrc.model import Document, PreprocessedDocument, PreprocessingMetadata, SourceMetadata
-from mellea_lrc.model.citations import IdCitation
+from mellea_lrc.model.citations import IdCitation, ReferenceCitation
 from mellea_lrc.model.citations.fields.pin_cite import PinCiteKind
 from mellea_lrc.model.citations.reporter_page_resolution import (
     MAX_PINPOINT_LABELS,
@@ -112,6 +112,20 @@ def test_root_and_leaf_use_their_own_pinpoints_and_id_inherits_the_immediate_lea
         assert current.pin_cite == prior.pin_cite
         assert current.root_id == prior.root_id
     assert root.identity_judgments == before.roots[0].identity_judgments
+
+
+def test_named_reference_uses_root_locator_and_its_own_pinpoint():
+    indexed = _indexed(_SOURCE + " Alpha at 547. Id.")
+    resolved = resolve_reporter_citation_pages(indexed)
+    root, named, reference = resolved.citations
+    assert isinstance(named, ReferenceCitation)
+    assert isinstance(reference, IdCitation)
+    for leaf in (named, reference):
+        decision = _resolution(leaf)
+        assert decision.outcome is ReporterPageResolutionOutcome.RESOLVED
+        assert decision.locator_citation_id == root.id
+        assert decision.pin_citation_id == named.id
+        assert decision.pages[0].label == 547
 
 
 def test_range_preserves_each_writing_and_full_reporters_need_no_leaves():

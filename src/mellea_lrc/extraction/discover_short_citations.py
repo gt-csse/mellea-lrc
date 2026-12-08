@@ -7,7 +7,14 @@ from collections.abc import Iterator
 from eyecite.models import CitationBase
 from eyecite.models import IdCitation as EyeciteIdCitation
 
-from mellea_lrc.model.citations import IdCitation, ShortCitationKind, ShortReporterCitation, SupraCitation
+from mellea_lrc.extraction.reference_citations import reference_spans
+from mellea_lrc.model.citations import (
+    IdCitation,
+    ReferenceCitation,
+    ShortCitationKind,
+    ShortReporterCitation,
+    SupraCitation,
+)
 from mellea_lrc.model.citations.fields.base import current_reading
 from mellea_lrc.model.citations.short import ShortCitation
 from mellea_lrc.model.document import Document
@@ -84,7 +91,7 @@ def _written_occurrences(
 
 
 def discover_short_citations(document: Document) -> Document:
-    """Discover short reporter, Id./Ibid., and named supra sites in one checkpoint."""
+    """Discover written short forms and name-and-pin references in one checkpoint."""
     document._ensure_substage_open(SUBSTAGE)
     if document._pending_substages():
         raise ValueError("Complete the pending substage before discovering short citations")
@@ -99,4 +106,14 @@ def discover_short_citations(document: Document) -> Document:
             pin_span=pinpoint,
         )
         document = document.add_citation(citation)
+    for name, pinpoint in reference_spans(document):
+        document = document.add_citation(
+            ReferenceCitation.from_source(
+                citation_id=f"reference:{name.start}:{name.end}",
+                source=document.text,
+                span=name,
+                substage=SUBSTAGE,
+                pin_span=pinpoint,
+            )
+        )
     return document.complete_substage(SUBSTAGE)

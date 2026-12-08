@@ -10,18 +10,28 @@ from mellea_lrc.model.citations.full_docket import FullDocketCitation
 from mellea_lrc.model.citations.full_reporter import FullReporterCitation
 from mellea_lrc.model.citations.history import Node, RelationshipUpdate, latest
 from mellea_lrc.model.citations.kind import FullCitationKind, ShortCitationKind
-from mellea_lrc.model.citations.short import IdCitation, ShortReporterCitation, SupraCitation
+from mellea_lrc.model.citations.short import (
+    IdCitation,
+    ReferenceCitation,
+    ShortReporterCitation,
+    SupraCitation,
+)
 
 FullCitationVariant: TypeAlias = Annotated[
     FullReporterCitation | FullDocketCitation,
     Field(discriminator="kind"),
 ]
 ShortCitationVariant: TypeAlias = Annotated[
-    IdCitation | ShortReporterCitation | SupraCitation,
+    IdCitation | ReferenceCitation | ShortReporterCitation | SupraCitation,
     Field(discriminator="kind"),
 ]
 CitationVariant: TypeAlias = Annotated[
-    FullReporterCitation | FullDocketCitation | IdCitation | ShortReporterCitation | SupraCitation,
+    FullReporterCitation
+    | FullDocketCitation
+    | IdCitation
+    | ReferenceCitation
+    | ShortReporterCitation
+    | SupraCitation,
     Field(discriminator="kind"),
 ]
 
@@ -35,6 +45,7 @@ __all__ = [
     "FullReporterCitation",
     "IdCitation",
     "Node",
+    "ReferenceCitation",
     "RelationshipUpdate",
     "ShortCitationKind",
     "ShortCitationVariant",

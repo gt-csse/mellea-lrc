@@ -323,7 +323,7 @@ assert locator.get_normalized().edition == "U.S."
 
 ## Discover short citation occurrences
 
-`discover_short_citations()` adds native short reporter, Id./Ibid., and named supra citations in source order. Each occurrence stores the exact locator and any written pinpoint at its creation node. The pass leaves authority attribution to subsequent processing.
+`discover_short_citations()` adds native short reporter, Id./Ibid., and named supra citations in source order. When roots are available, it also records named references such as `Alpha, at 489`. A named reference keeps the exact case-name and pinpoint spans at its creation node. The pass leaves authority attribution to subsequent processing.
 
 ```python
 from mellea_lrc.extraction import discover_short_citations
@@ -346,7 +346,7 @@ Pass the result of `grow_roots()` when full citations and their checkpoints are 
 
 ## Attribute short citations to roots
 
-After forming roots and discovering short citations, call `attribute_short_citations(document)`. A short reporter form uses earlier citations in the same reporter volume and checks the adjacent case name when present. A named supra uses earlier case names, and Id./Ibid. follows the immediately preceding resolved citation. Unresolved or noncase citations interrupt an Id. chain. The checkpoint records the candidate roots and decision on each short occurrence and preserves the original locator and pinpoint.
+After forming roots and discovering short citations, call `attribute_short_citations(document)`. A short reporter form uses earlier citations in the same reporter volume and checks the adjacent case name when present. A named supra uses earlier case names. A name-and-pin reference can attach to a unique matching root anywhere in the filing. Ambiguous references retain all matching candidates for later review. Id./Ibid. follows the immediately preceding resolved citation once that authority has appeared in full. Unresolved or noncase citations interrupt an Id. chain. The checkpoint records candidate roots and decisions and preserves exact source readings.
 
 ```python
 from mellea_lrc.extraction import attribute_short_citations, discover_short_citations

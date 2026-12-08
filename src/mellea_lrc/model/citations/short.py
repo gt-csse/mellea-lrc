@@ -8,14 +8,16 @@ from typing import Annotated, ClassVar, Literal, Self, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mellea_lrc.model.citations.citation import Citation
+from mellea_lrc.model.citations.fields.case_name import CaseNameField
 from mellea_lrc.model.citations.fields.pin_cite import PinCiteField
 from mellea_lrc.model.citations.fields.short_forms import IdField, SupraField
 from mellea_lrc.model.citations.fields.short_reporter import ShortReporterLocator
 from mellea_lrc.model.citations.history import Node, RelationshipUpdate
 from mellea_lrc.model.citations.kind import ShortCitationKind
 from mellea_lrc.model.span import Span
+from mellea_lrc.parsing.pin_cite import reference_pin_after
 
-ShortLocator: TypeAlias = ShortReporterLocator | IdField | SupraField
+ShortLocator: TypeAlias = ShortReporterLocator | IdField | SupraField | CaseNameField
 
 
 class AttributionResult(StrEnum):
@@ -101,11 +103,12 @@ class ShortCitation(Citation):
             raise ValueError("Short citation locator must belong to its creation node")
         if any(reading.span != initial.span or reading.quote != initial.quote for reading in self.locator):
             raise ValueError("Short citation locator history must retain its original source site")
+        site = self.site_span
         for reading in self.pin_cite or ():
             if reading.node_id != initial.node_id:
                 break
             if reading.span is not None and not (
-                initial.span.start <= reading.span.start < reading.span.end <= initial.span.end
+                site.start <= reading.span.start < reading.span.end <= site.end
             ):
                 raise ValueError("A discovered pinpoint must lie inside its short citation span")
         return self
@@ -133,3 +136,50 @@ class SupraCitation(ShortCitation):
     _locator_model = SupraField
     kind: Literal[ShortCitationKind.SUPRA] = ShortCitationKind.SUPRA
     locator: Annotated[tuple[SupraField, ...], Field(min_length=1)]
+
+
+class ReferenceCitation(ShortCitation):
+    """A written case name followed by an explicit pinpoint, such as `Alpha, at 489`."""
+
+    _locator_model = CaseNameField
+    _creation_fields = ShortCitation._creation_fields | {"case_name"}
+    kind: Literal[ShortCitationKind.REFERENCE] = ShortCitationKind.REFERENCE
+    locator: Annotated[tuple[CaseNameField, ...], Field(min_length=1)]
+
+    @property
+    def site_span(self) -> Span:
+        name = self.locator[0].span
+        if self.pin_cite and isinstance(self.pin_cite[0], PinCiteField):
+            return Span(name.start, max(name.end, self.pin_cite[0].span.end))
+        return name
+
+    @classmethod
+    def from_source(
+        cls, *, citation_id: str, source: str, span: Span, substage: str, pin_span: Span | None = None
+    ) -> Self:
+        if pin_span is None:
+            raise ValueError("A named reference needs a written pinpoint")
+        node = Node(id=f"{citation_id}:node:0", substage=substage)
+        name = CaseNameField.from_source(source, span, node_id=node.id)
+        pin = PinCiteField.from_source(source, pin_span, node_id=node.id)
+        citation = cls(id=citation_id, nodes=(node,), locator=(name,), case_name=(name,), pin_cite=(pin,))
+        citation.validate_source(source)
+        return citation
+
+    @model_validator(mode="after")
+    def _validate_reference(self) -> Self:
+        name = self.locator[0]
+        if not self.case_name or self.case_name[0] != name:
+            raise ValueError("A named reference needs its written name at the creation node")
+        pin = self.pin_cite[0] if self.pin_cite else None
+        if not isinstance(pin, PinCiteField) or pin.node_id != name.node_id or pin.span.start < name.span.end:
+            raise ValueError("A named reference needs a following pinpoint at the creation node")
+        return self
+
+    def validate_source(self, source: str) -> None:
+        super().validate_source(source)
+        assert self.pin_cite and isinstance(self.pin_cite[0], PinCiteField)
+        name = self.locator[0].span
+        pin = self.pin_cite[0].span
+        if reference_pin_after(source, name.end, pin.end) != (pin.start, pin.end):
+            raise ValueError("A named reference needs an explicit pinpoint immediately after its name")
