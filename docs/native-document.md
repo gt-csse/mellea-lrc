@@ -278,6 +278,16 @@ assert restored.get_substage("grow_roots.read_root_fields.resolve_colocations") 
 assert restored.get_substage("grow_roots.form_root_groups.form_roots") == result
 ```
 
+## Review similar docket roots
+
+After deterministic root grouping, call `reassign_docket_roots()` from
+`mellea_lrc.workflows.reassign_docket_roots` before docket lookup or short-form
+attribution. It sends similar docket roots and their bounded filing context to
+a structured review. A qualifying group keeps the earliest root and moves
+every occurrence attached to the other roots. The saved partition, failed
+reviews, and prior root assignments remain available in the document history.
+The rule-only `grow_roots()` entry point can still run on its own.
+
 ## The native root workflow
 
 `grow_roots()` discovers full locators, reads their fields, and assigns them to roots. It records a checkpoint after each substage and after each of the three stages. Use `get_substage()` or `get_stage()` to replay the exact document at that boundary.

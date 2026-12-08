@@ -8,6 +8,8 @@ from pydantic import Field, model_validator
 
 from mellea_lrc.model.citations.docket_lookup import DocketLookup
 from mellea_lrc.model.citations.docket_review import COURTLISTENER_REVIEW, GOVINFO_REVIEW, DocketModelReview
+from mellea_lrc.model.citations.docket_root_review import SUBSTAGE as ROOT_REVIEW
+from mellea_lrc.model.citations.docket_root_review import DocketRootReview
 from mellea_lrc.model.citations.fields import DocketEntryField, FullDocketLocator
 from mellea_lrc.model.citations.full import FullCitation
 from mellea_lrc.model.citations.govinfo_lookup import GovInfoDocketLookup
@@ -26,6 +28,17 @@ class FullDocketCitation(FullCitation):
     govinfo_docket_lookup: GovInfoDocketLookup | None = None
     docket_lookup_review: DocketModelReview | None = None
     govinfo_docket_review: DocketModelReview | None = None
+    docket_root_review: DocketRootReview | None = None
+
+    def with_docket_root_review(self, review: DocketRootReview) -> Self:
+        """Save a partition review under the first candidate's current node."""
+        if (
+            self.docket_root_review is not None
+            or review.node_id != self._decision_node_id()
+            or self.nodes[-1].substage != ROOT_REVIEW
+        ):
+            raise ValueError("Docket root review requires an unused reassignment node")
+        return self._with_log(docket_root_review=review)
 
     def with_docket_review(self, review: DocketModelReview) -> Self:
         """Append the result for the current provider review node."""
@@ -100,6 +113,11 @@ class FullDocketCitation(FullCitation):
     @model_validator(mode="after")
     def _validate_docket_reviews(self) -> Self:
         nodes = {node.id: (index, node.substage) for index, node in enumerate(self.nodes)}
+        root_review = self.docket_root_review
+        if root_review is not None and (
+            root_review.candidate_ids[0] != self.id or nodes[root_review.node_id][1] != ROOT_REVIEW
+        ):
+            raise ValueError("Docket root review must belong to its first candidate and reassignment node")
         for lookup, review, expected_substage in (
             (self.docket_lookup, self.docket_lookup_review, COURTLISTENER_REVIEW),
             (self.govinfo_docket_lookup, self.govinfo_docket_review, GOVINFO_REVIEW),
