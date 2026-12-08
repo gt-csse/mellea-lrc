@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from mellea_lrc.llm import InstructIvrSpec
 
 _Decision = TypeVar("_Decision", bound=BaseModel)
+_DEFAULT_VALIDATION = "Return valid JSON with evidence-grounded comparisons and filing corrections."
 
 
 def _parse_response(value: object, decision_type: type[_Decision]) -> _Decision:
@@ -49,19 +50,32 @@ async def run_identity_review(
     max_attempts: int,
     max_tokens: int,
     review_key: tuple[str, str] | None = None,
+    validation_description: str = _DEFAULT_VALIDATION,
 ) -> tuple[_Decision | None, str | None, tuple[ReviewAttempt, ...]]:
     """Validate each generated answer and save outputs plus repair feedback."""
     journal = active_journal()
     if journal is None:
         return await _run_identity_review(
-            session, spec, decision_type, validate=validate, max_attempts=max_attempts, max_tokens=max_tokens
+            session,
+            spec,
+            decision_type,
+            validate=validate,
+            max_attempts=max_attempts,
+            max_tokens=max_tokens,
+            validation_description=validation_description,
         )
     if review_key is None:
         raise ValueError("A journaled review requires a substage and citation ID")
 
     async def invoke() -> SavedReview:
         decision, failure, attempts = await _run_identity_review(
-            session, spec, decision_type, validate=validate, max_attempts=max_attempts, max_tokens=max_tokens
+            session,
+            spec,
+            decision_type,
+            validate=validate,
+            max_attempts=max_attempts,
+            max_tokens=max_tokens,
+            validation_description=validation_description,
         )
         return SavedReview(
             decision=decision.model_dump(mode="json") if decision is not None else None,
@@ -69,6 +83,9 @@ async def run_identity_review(
             attempts=attempts,
         )
 
+    requirements = [requirement.description for requirement in spec.requirements]
+    if validation_description != _DEFAULT_VALIDATION:
+        requirements.append(validation_description)
     backend = getattr(session, "backend", None)
     client = getattr(backend, "_client", None)
     saved = await journal.resolve(
@@ -83,7 +100,7 @@ async def run_identity_review(
             "prefix": spec.prefix,
             "grounding": dict(spec.grounding_context),
             "variables": dict(spec.user_variables),
-            "requirements": [requirement.description for requirement in spec.requirements],
+            "requirements": requirements,
             "schema": decision_type.model_json_schema(),
             "max_attempts": max_attempts,
             "max_tokens": max_tokens,
@@ -115,6 +132,7 @@ async def _run_identity_review(
     validate: Callable[[_Decision], object],
     max_attempts: int,
     max_tokens: int,
+    validation_description: str,
 ) -> tuple[_Decision | None, str | None, tuple[ReviewAttempt, ...]]:
     from mellea_lrc.llm import run_instruct_ivr
 
@@ -134,7 +152,7 @@ async def _run_identity_review(
         requirements=(
             *spec.requirements,
             req(
-                "Return valid JSON with evidence-grounded comparisons and filing corrections.",
+                validation_description,
                 validation_fn=check,
             ),
         ),

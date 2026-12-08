@@ -51,6 +51,10 @@ GROW_ROOTS_RUNS = tuple(
 )
 
 
+DOCKET_LOCATOR_REVIEW_SUBSTAGE = "grow_roots.discover_root_locators.hunt_docket_locators"
+_DOCKET_REVIEW_RUN = CheckpointRun(name=DOCKET_LOCATOR_REVIEW_SUBSTAGE)
+_DOCKET_REVIEW_INDEX = len(GROW_ROOTS_STAGES[0].substages)
+
 ML_ROOT_FIELDS_SUBSTAGE = "grow_roots.read_root_fields.predict_fields_ml"
 ML_ROOT_FIELDS_BEFORE = "grow_roots.read_root_fields.resolve_case_names"
 _ML_RUN = CheckpointRun(name=ML_ROOT_FIELDS_SUBSTAGE)
@@ -58,9 +62,10 @@ _ML_RUN_INDEX = GROW_ROOTS_RUNS.index(CheckpointRun(name=ML_ROOT_FIELDS_BEFORE))
 
 
 def grow_roots_runs(runs: tuple[CheckpointRun, ...]) -> tuple[CheckpointRun, ...]:
-    """Project an optional prediction at its designated position onto the rule workflow."""
+    """Project optional steps at their designated positions onto the rule workflow."""
     history = tuple(run for run in runs if run.kind == "stage" or run.name.startswith("grow_roots."))
-    # Leave a misplaced prediction visible so prefix validation rejects it.
-    if history[_ML_RUN_INDEX : _ML_RUN_INDEX + 1] == (_ML_RUN,):
-        return history[:_ML_RUN_INDEX] + history[_ML_RUN_INDEX + 1 :]
+    # Leave misplaced steps visible so prefix validation rejects them.
+    for index, optional in ((_DOCKET_REVIEW_INDEX, _DOCKET_REVIEW_RUN), (_ML_RUN_INDEX, _ML_RUN)):
+        if history[index : index + 1] == (optional,):
+            history = history[:index] + history[index + 1 :]
     return history

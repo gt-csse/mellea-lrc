@@ -18,9 +18,11 @@ from mellea_lrc.extraction import (
     resolve_pin_cites,
 )
 from mellea_lrc.extraction.field_readers.ml_cite import MLReaderConfig
+from mellea_lrc.extraction.hunt_docket_locators import DocketLocatorReviewer, hunt_docket_locators
 from mellea_lrc.extraction.predict_root_fields_ml import predict_root_fields_ml
 from mellea_lrc.model.document import Document
 from mellea_lrc.model.execution import (
+    DOCKET_LOCATOR_REVIEW_SUBSTAGE,
     GROW_ROOTS_RUNS,
     GROW_ROOTS_STAGES,
     ML_ROOT_FIELDS_BEFORE,
@@ -31,6 +33,7 @@ from mellea_lrc.model.execution import (
 
 Checkpoint = Callable[[Document], None]
 _DISCOVERY, _READING, _GROUPING = GROW_ROOTS_STAGES
+_DISCOVERY_WRITERS = (find_full_reporter_locators, find_docket_locators)
 _ML_POSITION = _READING.substages.index(ML_ROOT_FIELDS_BEFORE)
 
 
@@ -42,6 +45,36 @@ def _require_resume_prefix(document: Document) -> None:
         raise ValueError("Resume grow_roots from a completed substage checkpoint")
 
 
+def _require_stage_open(document: Document, stage: StageDefinition) -> None:
+    _require_resume_prefix(document)
+    if stage.name in document.stage_runs:
+        raise ValueError(f"Stage already completed: {stage.name}")
+    if len(document.stage_runs) != GROW_ROOTS_STAGES.index(stage):
+        raise ValueError(f"Complete the preceding stages before {stage.name}")
+
+
+def _run_substages(
+    document: Document,
+    substages: tuple[str, ...],
+    writers: tuple[Callable[[Document], Document], ...],
+    checkpoint: Checkpoint | None,
+) -> Document:
+    for substage, write in zip(substages, writers, strict=True):
+        if substage in document.substage_runs:
+            continue
+        document = write(document)
+        if checkpoint is not None:
+            checkpoint(document)
+    return document
+
+
+def _finish_stage(document: Document, stage: StageDefinition, checkpoint: Checkpoint | None) -> Document:
+    document = document.complete_stage(stage.name)
+    if checkpoint is not None:
+        checkpoint(document)
+    return document
+
+
 def _run_stage(
     document: Document,
     stage: StageDefinition,
@@ -50,28 +83,30 @@ def _run_stage(
     *,
     substages: tuple[str, ...] | None = None,
 ) -> Document:
-    _require_resume_prefix(document)
-    if stage.name in document.stage_runs:
-        raise ValueError(f"Stage already completed: {stage.name}")
-    if len(document.stage_runs) != GROW_ROOTS_STAGES.index(stage):
-        raise ValueError(f"Complete the preceding stages before {stage.name}")
-
-    for substage, write in zip(substages or stage.substages, writers, strict=True):
-        if substage in document.substage_runs:
-            continue
-        document = write(document)
-        if checkpoint is not None:
-            checkpoint(document)
-
-    document = document.complete_stage(stage.name)
-    if checkpoint is not None:
-        checkpoint(document)
-    return document
+    _require_stage_open(document, stage)
+    document = _run_substages(document, substages or stage.substages, writers, checkpoint)
+    return _finish_stage(document, stage, checkpoint)
 
 
 def discover_root_locators(document: Document, *, checkpoint: Checkpoint | None = None) -> Document:
     """Discover full reporter and docket occurrences in the source."""
-    return _run_stage(document, _DISCOVERY, (find_full_reporter_locators, find_docket_locators), checkpoint)
+    return _run_stage(document, _DISCOVERY, _DISCOVERY_WRITERS, checkpoint)
+
+
+async def discover_root_locators_with_docket_review(
+    document: Document,
+    *,
+    reviewer: DocketLocatorReviewer | None = None,
+    checkpoint: Checkpoint | None = None,
+) -> Document:
+    """Discover rule locators and review uncovered docket sites before field reading."""
+    _require_stage_open(document, _DISCOVERY)
+    document = _run_substages(document, _DISCOVERY.substages, _DISCOVERY_WRITERS, checkpoint)
+    if DOCKET_LOCATOR_REVIEW_SUBSTAGE not in document.substage_runs:
+        document = await hunt_docket_locators(document, reviewer=reviewer)
+        if checkpoint is not None:
+            checkpoint(document)
+    return _finish_stage(document, _DISCOVERY, checkpoint)
 
 
 def _reuse_ml_predictions(document: Document, ml_cite: MLReaderConfig | None) -> bool:

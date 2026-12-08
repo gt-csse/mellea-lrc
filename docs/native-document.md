@@ -182,6 +182,16 @@ assert restored.get_substage(docket_substage) == discovered
 
 Each call commits its named substage even when it finds no locators. A completed substage cannot run again. These native discovery functions are separate from the existing `extract()` API described in [Extraction](Extraction.md).
 
+For model-assisted docket discovery, await
+`discover_root_locators_with_docket_review(document)` from
+`mellea_lrc.workflows.grow_roots`, then pass the resulting document to
+`grow_roots()` for field reading and grouping. The optional pass runs after both
+rule scanners. It presents up to 64 uncovered sites in source order, with at
+most 170 characters of filing context on each side. An accepted decision must
+reproduce the proposed locator and docket number. Reviews, including declined
+sites and exhausted repairs, are saved at the discovery checkpoint. The run
+journal can reuse completed model responses if a request interrupts this pass.
+
 ## Colocations and source windows
 
 `resolve_colocations()` gives adjacent full locators a shared parsing context, separate from case identity. Group assignments append to each citation's history; `document.colocations` derives the current groups. The substage uses the conservative `stable()` rules and saves a replayable checkpoint.
