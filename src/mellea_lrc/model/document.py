@@ -17,6 +17,7 @@ from mellea_lrc.model.citations.short import ShortCitation
 from mellea_lrc.model.colocation import Colocation
 from mellea_lrc.model.execution import GROW_ROOTS_RUNS, CheckpointRun, grow_roots_runs
 from mellea_lrc.model.preprocessed_document import PreprocessedDocument
+from mellea_lrc.model.reporter_resolution_validation import validate_reporter_page_resolutions
 
 _CITATION = TypeAdapter(CitationVariant)
 
@@ -209,6 +210,11 @@ class Document(PreprocessedDocument):
                 if position < previous:
                     raise ValueError("Citation nodes cannot move backward across substage runs")
                 previous = position
+        return self
+
+    @model_validator(mode="after")
+    def _validate_reporter_page_resolutions(self) -> Self:
+        validate_reporter_page_resolutions(self.citations, self.substage_runs)
         return self
 
     @model_validator(mode="after")

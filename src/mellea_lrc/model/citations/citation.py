@@ -16,6 +16,7 @@ from mellea_lrc.model.citations.fields import (
 from mellea_lrc.model.citations.fields.base import CitationField, NotStatedField, current_reading
 from mellea_lrc.model.citations.history import Node
 from mellea_lrc.model.citations.ml_field_reading import MLFieldPrediction, MLFieldReading
+from mellea_lrc.model.citations.reporter_page_resolution import ReporterCitationPageResolution
 from mellea_lrc.model.span import Span
 
 
@@ -33,6 +34,7 @@ class Citation(BaseModel):
     case_name: tuple[CaseNameField | NotStatedField, ...] = ()
     pin_cite: Annotated[tuple[PinCiteField | NotStatedField, ...], Field(min_length=1)] | None = None
     ml_field_reading: MLFieldReading | None = None
+    reporter_page_resolutions: tuple[ReporterCitationPageResolution, ...] = ()
 
     @property
     def site_span(self) -> Span:
@@ -80,6 +82,12 @@ class Citation(BaseModel):
             else:
                 data[name] = retained[0]
         return type(self).model_validate(data)
+
+    def with_reporter_page_resolution(self, result: ReporterCitationPageResolution) -> Self:
+        """Append the page resolution under its current decision node."""
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Page resolution must point to its decision node")
+        return self._with_log(reporter_page_resolutions=(*self.reporter_page_resolutions, result))
 
     def with_ml_field_reading(self, result: MLFieldReading) -> Self:
         """Save raw model spans under the current decision node."""
