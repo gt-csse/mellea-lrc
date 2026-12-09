@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from mellea_lrc.model.citation_chronology import citation_chronology
@@ -108,13 +109,9 @@ def _resolve(
     )
 
 
-def resolve_reporter_citation_pages(document: Document, *, checkpoint: Checkpoint | None = None) -> Document:
-    """Save per-occurrence page candidates, retaining ambiguous writing choices."""
-    document._ensure_substage_open(SUBSTAGE)
-    if INDEX_SUBSTAGE not in document.substage_runs or document._pending_substages():
-        raise ValueError("Index reporter-root opinion pages before resolving citations")
-    # A completed index can be reused only with its bound reporter decisions.
-    index_reporter_root_opinion_pages(document)
+def _resolution_sources(
+    document: Document,
+) -> Iterator[tuple[CitationVariant, FullReporterCitation, _ReadingSources]]:
     roots = {
         root.id: root
         for root in document.roots
@@ -135,11 +132,51 @@ def resolve_reporter_citation_pages(document: Document, *, checkpoint: Checkpoin
             if pin is None:
                 pin = prior_sources.pin
         sources = _ReadingSources(locator, pin)
+        yield citation, root, sources
+        prior_root, prior_sources = root_id, sources
+
+
+def require_current_reporter_page_resolutions(document: Document) -> None:
+    """Reject stale locator, pinpoint, attachment, or authority bindings on reuse."""
+    if SUBSTAGE not in document.substage_runs or INDEX_SUBSTAGE not in document.substage_runs:
+        raise ValueError("Resolve reporter citation pages before using their saved evidence")
+    # Reusing the completed index also checks its reporter identity decisions.
+    index_reporter_root_opinion_pages(document)
+    saved = {citation.id for citation in document.citations if citation.reporter_page_resolutions}
+    current = set()
+    for citation, root, sources in _resolution_sources(document):
+        current.add(citation.id)
+        if not citation.reporter_page_resolutions:
+            raise ValueError("Rewind before page resolution to use changed reporter occurrences")
+        resolution = citation.reporter_page_resolutions[-1]
+        index = root.reporter_root_opinion_page_index
+        assert index is not None
+        pin = sources.pin
+        if (
+            resolution.root_id != root.id
+            or resolution.page_index_node_id != index.node_id
+            or resolution.locator_citation_id != sources.locator.id
+            or resolution.locator_reading_index != len(sources.locator.locator) - 1
+            or resolution.pin_citation_id != (pin.id if pin is not None else None)
+            or resolution.pin_reading_index != (len(pin.pin_cite or ()) - 1 if pin is not None else None)
+        ):
+            raise ValueError("Rewind before page resolution to use changed reporter or pinpoint readings")
+    if saved != current:
+        raise ValueError("Rewind before page resolution to use changed reporter occurrences")
+
+
+def resolve_reporter_citation_pages(document: Document, *, checkpoint: Checkpoint | None = None) -> Document:
+    """Save per-occurrence page candidates, retaining ambiguous writing choices."""
+    document._ensure_substage_open(SUBSTAGE)
+    if INDEX_SUBSTAGE not in document.substage_runs or document._pending_substages():
+        raise ValueError("Index reporter-root opinion pages before resolving citations")
+    # A completed index can be reused only with its bound reporter decisions.
+    index_reporter_root_opinion_pages(document)
+    for citation, root, sources in _resolution_sources(document):
         recorded = citation.record(SUBSTAGE)
         document = document.replace_citation(
             recorded.with_reporter_page_resolution(_resolve(recorded, root, sources))
         )
-        prior_root, prior_sources = root_id, sources
     document = document.complete_substage(SUBSTAGE)
     if checkpoint is not None:
         checkpoint(document)
