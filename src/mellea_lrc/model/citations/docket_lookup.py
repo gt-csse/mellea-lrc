@@ -38,6 +38,7 @@ class DocketLookupFailure(BaseModel):
     failure_type: str = Field(min_length=1)
     message: str = Field(min_length=1)
     upstream_status_code: int | None = None
+    retry_after_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     url: str | None = None
     upstream_detail: JsonValue = None
 

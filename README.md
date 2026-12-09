@@ -149,6 +149,32 @@ repair, and the citation is missed rather than misread. And pass the argument
 the surrounding sentences, not the citation alone; the proposition being checked
 is read out of the text around the citation, so there has to be one there.
 
+### Resumable native validation
+
+Use `--native` to run document-wide citation extraction, identity checking,
+and content checking with a replayable native Document as the result.
+
+```bash
+uv run --env-file .env mellea-lrc validate --native \
+  --from-file examples/sample-filing.txt --output document.json
+```
+
+Pass literal text directly or use `--from-file` for a document path.
+`--identity-only` skips content checking. `--retrospective-date YYYY-MM-DD`
+limits independent body evidence to the specified date. `--ml-cite-config`
+accepts an optional JSON file with the native `MLReaderConfig` settings.
+Set `GOVINFO_API_KEY` for cases that require a GovInfo search.
+
+The run stores its latest completed checkpoint and model review journal in
+`document.json.run/`. It publishes `document.json` after reaching the
+requested final stage. If a run stops, keep the source and run directory
+available and resume using the same output path, including when the final
+JSON file has yet to be written.
+
+```bash
+uv run --env-file .env mellea-lrc resume document.json
+```
+
 ### The Python API
 
 Extraction takes a `str` as content or a `Path` as a location:
