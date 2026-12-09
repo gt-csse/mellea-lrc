@@ -318,3 +318,18 @@ entries and occurrences without a pinpoint skip model reading. Prepared
 evidence distinguishes ready evidence, absent or failed proposition readings,
 and unavailable or ambiguous page targets. Unselected writings remain in the
 original page resolution so a subsequent opinion-selection step can use them.
+
+### Reviewing citation content and pinpoint placement
+
+Call `mellea_lrc.workflows.review_citation_content.review_citation_content`
+with prepared citation evidence. It uses the confirmed pages and any saved
+opinion choices associated with each occurrence. A supported attribution at
+a confirmed cited page finishes review. Other outcomes can use the saved
+full opinions with the same filing proposition. Each stage has a checkpoint
+and each Mellea review can use the run's review journal.
+
+Accepted opinion quotations retain their exact rendered source spans. The
+support judgment and the pinpoint assessment are recorded separately. A claim
+of absent support requires the complete saved writings. The page assessment
+uses reporter pagination markers and can remain unknown for unconfirmed
+pagination or a footnote without an indexed location.
