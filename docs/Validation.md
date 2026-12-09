@@ -301,3 +301,20 @@ It returns a grounded citation, any filing corrections, and a judgment or
 declines to select an excerpt. Failed and skipped reviews retain their own
 outcomes. Accepted body judgments carry a third-party evidence basis. Original
 opinion retrieval uses the authority selected by direct lookup.
+
+### Preparing citation content evidence
+
+Call
+`mellea_lrc.workflows.prepare_citation_evidence.prepare_citation_evidence`
+with a native document that has indexed reporter-root opinions. It resolves
+occurrence pinpoints, reads the filing propositions, and binds the grounded
+passages to the existing page candidates. Each completed substage is available
+through the optional `checkpoint` callback. Resume from a completed checkpoint
+with the same citation readings and root identity decisions.
+
+The proposition reader receives the filing context and the citation location.
+Each accepted quote is saved with its exact filing span. Table-of-authorities
+entries and occurrences without a pinpoint skip model reading. Prepared
+evidence distinguishes ready evidence, absent or failed proposition readings,
+and unavailable or ambiguous page targets. Unselected writings remain in the
+original page resolution so a subsequent opinion-selection step can use them.

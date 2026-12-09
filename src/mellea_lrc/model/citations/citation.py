@@ -6,6 +6,14 @@ from typing import Annotated, ClassVar, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from mellea_lrc.model.citations.citation_content import (
+    CONTENT_EVIDENCE,
+    PROPOSITION_READING,
+    ReporterCitationContentEvidence,
+    ReporterCitationProposition,
+    classify_content_evidence,
+    confirmed_pages,
+)
 from mellea_lrc.model.citations.fields import (
     CaseName,
     CaseNameField,
@@ -31,6 +39,8 @@ class Citation(BaseModel):
     id: str = Field(min_length=1, pattern=r"\S")
     kind: str
     nodes: tuple[Node, ...]
+    reporter_propositions: tuple[ReporterCitationProposition, ...] = ()
+    reporter_content_evidence: tuple[ReporterCitationContentEvidence, ...] = ()
     case_name: tuple[CaseNameField | NotStatedField, ...] = ()
     pin_cite: Annotated[tuple[PinCiteField | NotStatedField, ...], Field(min_length=1)] | None = None
     ml_field_reading: MLFieldReading | None = None
@@ -89,6 +99,16 @@ class Citation(BaseModel):
             raise ValueError("Page resolution must point to its decision node")
         return self._with_log(reporter_page_resolutions=(*self.reporter_page_resolutions, result))
 
+    def with_reporter_proposition(self, result: ReporterCitationProposition) -> Self:
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Proposition must belong to the current decision node")
+        return self._with_log(reporter_propositions=(*self.reporter_propositions, result))
+
+    def with_reporter_content_evidence(self, result: ReporterCitationContentEvidence) -> Self:
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Content evidence must belong to the current decision node")
+        return self._with_log(reporter_content_evidence=(*self.reporter_content_evidence, result))
+
     def with_ml_field_reading(self, result: MLFieldReading) -> Self:
         """Save raw model spans under the current decision node."""
         if result.node_id != self._decision_node_id():
@@ -139,6 +159,8 @@ class Citation(BaseModel):
 
     def validate_source(self, source: str) -> None:
         """Check every historical quote against the owning source after loading."""
+        for proposition in self.reporter_propositions:
+            proposition.validate_source(source, self.site_span)
         for name in type(self).model_fields:
             if name in {"id", "kind", "nodes"}:
                 continue
@@ -171,4 +193,43 @@ class Citation(BaseModel):
                 if position == 0 and name not in self._creation_fields:
                     raise ValueError(f"{name} requires a later decision node")
                 previous = position
+        return self
+
+    @model_validator(mode="after")
+    def _validate_content_evidence(self) -> Self:
+        if not self.reporter_propositions and not self.reporter_content_evidence:
+            return self
+        nodes = {node.id: (index, node.substage) for index, node in enumerate(self.nodes)}
+        propositions: dict[int, tuple[int, int, ReporterCitationProposition]] = {}
+        for index, proposition in enumerate(self.reporter_propositions):
+            position, substage = nodes[proposition.node_id]
+            resolution_index = proposition.resolution_index
+            if (
+                substage != PROPOSITION_READING
+                or resolution_index >= len(self.reporter_page_resolutions)
+                or nodes[self.reporter_page_resolutions[resolution_index].node_id][0] >= position
+                or resolution_index in propositions
+            ):
+                raise ValueError("Each proposition must follow its own earlier page resolution")
+            propositions[resolution_index] = (index, position, proposition)
+        for evidence in self.reporter_content_evidence:
+            position, substage = nodes[evidence.node_id]
+            if substage != CONTENT_EVIDENCE or evidence.resolution_index >= len(
+                self.reporter_page_resolutions
+            ):
+                raise ValueError("Content evidence must point to a page resolution")
+            resolution = self.reporter_page_resolutions[evidence.resolution_index]
+            if nodes[resolution.node_id][0] >= position or resolution.root_id != evidence.root_id:
+                raise ValueError("Content evidence must follow its own resolved reporter root")
+            index, proposition_position, proposition = propositions.get(
+                evidence.resolution_index, (None, None, None)
+            )
+            if evidence.proposition_index != index or (
+                proposition_position is not None and proposition_position >= position
+            ):
+                raise ValueError("Content evidence must reference its matching earlier proposition")
+            if evidence.pages != confirmed_pages(
+                resolution
+            ) or evidence.outcome is not classify_content_evidence(resolution, proposition):
+                raise ValueError("Content evidence must reflect its saved proposition and page candidates")
         return self
