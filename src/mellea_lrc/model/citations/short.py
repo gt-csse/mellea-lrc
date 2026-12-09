@@ -7,13 +7,17 @@ from typing import Annotated, ClassVar, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from mellea_lrc.matching.review_grounding import quote_matches
 from mellea_lrc.model.citations.citation import Citation
+from mellea_lrc.model.citations.fields.base import NotStatedField
 from mellea_lrc.model.citations.fields.case_name import CaseNameField
 from mellea_lrc.model.citations.fields.pin_cite import PinCiteField
 from mellea_lrc.model.citations.fields.short_forms import IdField, SupraField
 from mellea_lrc.model.citations.fields.short_reporter import ShortReporterLocator
 from mellea_lrc.model.citations.history import Node, RelationshipUpdate
 from mellea_lrc.model.citations.kind import ShortCitationKind
+from mellea_lrc.model.citations.review import FieldReviewAction
+from mellea_lrc.model.citations.short_review import REVIEW_SHORT_CITATIONS, ShortCitationReview
 from mellea_lrc.model.span import Span
 from mellea_lrc.parsing.pin_cite import reference_pin_after
 
@@ -53,6 +57,7 @@ class ShortCitation(Citation):
     locator: Annotated[tuple[ShortLocator, ...], Field(min_length=1)]
     root_id: tuple[RelationshipUpdate[str | None], ...] = ()
     attributions: tuple[LeafAttribution, ...] = ()
+    short_reviews: tuple[ShortCitationReview, ...] = ()
 
     def with_attribution(self, candidates: tuple[str, ...], reason: str, *, root_id: str | None) -> Self:
         """Save the candidates and attachment under the same decision node."""
@@ -65,6 +70,67 @@ class ShortCitation(Citation):
                 LeafAttribution(node_id=node_id, candidate_root_ids=candidates, result=result, reason=reason),
             ),
         )
+
+    def with_short_review(self, review: ShortCitationReview) -> Self:
+        """Save the model outcome with its original evidence and decision node."""
+        if review.node_id != self._decision_node_id():
+            raise ValueError("Short review must point to the current decision node")
+        return self._with_log(short_reviews=(*self.short_reviews, review))
+
+    @model_validator(mode="after")
+    def _validate_short_reviews(self) -> Self:
+        if not self.short_reviews:
+            return self
+        if len(self.short_reviews) != 1:
+            raise ValueError("A short citation can have only one model review")
+        (review,) = self.short_reviews
+        if not any(
+            node.id == review.node_id and node.substage == REVIEW_SHORT_CITATIONS for node in self.nodes
+        ):
+            raise ValueError("Short review must belong to its review substage")
+        attribution = next((item for item in self.attributions if item.node_id == review.node_id), None)
+        reading = next((item for item in self.root_id if item.node_id == review.node_id), None)
+        decision = review.decision
+        if decision is None:
+            if attribution is not None or reading is not None:
+                raise ValueError("A failed review cannot change attribution")
+        else:
+            root = review.candidate_root_ids[decision.root_index] if decision.root_index is not None else None
+            if (
+                attribution is None
+                or attribution.candidate_root_ids != review.candidate_root_ids
+                or attribution.reason != decision.reason
+                or reading is None
+                or reading.value != root
+            ):
+                raise ValueError("Short attribution must agree with its saved model decision")
+        for field in ("case_name", "pin_cite"):
+            field_reading = next(
+                (entry for entry in getattr(self, field) or () if entry.node_id == review.node_id), None
+            )
+            correction = getattr(decision, field) if decision is not None else None
+            action = correction.action if correction is not None else FieldReviewAction.KEEP
+            if action is FieldReviewAction.REPLACE:
+                window = getattr(review, f"{field}_window")
+                quote = correction.quote or ""
+                if (
+                    field_reading is None
+                    or isinstance(field_reading, NotStatedField)
+                    or window is None
+                    or not window.start <= field_reading.span.start < field_reading.span.end <= window.end
+                    or (field == "pin_cite" and field_reading.span != window)
+                    or not any(
+                        match.span() == (0, len(field_reading.quote))
+                        for match in quote_matches(quote, field_reading.quote)
+                    )
+                ):
+                    raise ValueError("A reviewed replacement must ground in its saved filing window")
+            elif action is FieldReviewAction.NOT_STATED:
+                if not isinstance(field_reading, NotStatedField):
+                    raise ValueError("A reviewed absence requires an explicit absent reading")
+            elif field_reading is not None:
+                raise ValueError("Only an accepted correction can append a reviewed field reading")
+        return self
 
     @model_validator(mode="after")
     def _validate_attribution(self) -> Self:
