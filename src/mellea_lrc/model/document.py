@@ -24,6 +24,7 @@ from mellea_lrc.model.execution import (
     grow_roots_runs,
 )
 from mellea_lrc.model.preprocessed_document import PreprocessedDocument
+from mellea_lrc.model.reporter_content_validation import validate_reporter_content_reviews
 from mellea_lrc.model.reporter_resolution_validation import validate_reporter_page_resolutions
 
 _CITATION = TypeAdapter(CitationVariant)
@@ -276,6 +277,7 @@ class Document(PreprocessedDocument):
     @model_validator(mode="after")
     def _validate_reporter_page_resolutions(self) -> Self:
         validate_reporter_page_resolutions(self.citations, self.substage_runs)
+        validate_reporter_content_reviews(self.citations)
         return self
 
     @model_validator(mode="after")

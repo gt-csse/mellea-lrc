@@ -24,6 +24,10 @@ from mellea_lrc.model.citations.fields import (
 from mellea_lrc.model.citations.fields.base import CitationField, NotStatedField, current_reading
 from mellea_lrc.model.citations.history import Node
 from mellea_lrc.model.citations.ml_field_reading import MLFieldPrediction, MLFieldReading
+from mellea_lrc.model.citations.reporter_content_review import (
+    ReporterCitationContentJudgment,
+    ReporterCitationSupportReview,
+)
 from mellea_lrc.model.citations.reporter_opinion_review import (
     SELECT_REPORTER_OPINIONS,
     ReporterCitationOpinionReview,
@@ -51,6 +55,8 @@ class Citation(BaseModel):
     nodes: tuple[Node, ...]
     reporter_propositions: tuple[ReporterCitationProposition, ...] = ()
     reporter_content_evidence: tuple[ReporterCitationContentEvidence, ...] = ()
+    reporter_support_reviews: tuple[ReporterCitationSupportReview, ...] = ()
+    reporter_content_judgments: tuple[ReporterCitationContentJudgment, ...] = ()
     case_name: tuple[CaseNameField | NotStatedField, ...] = ()
     pin_cite: Annotated[tuple[PinCiteField | NotStatedField, ...], Field(min_length=1)] | None = None
     ml_field_reading: MLFieldReading | None = None
@@ -137,6 +143,16 @@ class Citation(BaseModel):
         if result.node_id != self._decision_node_id():
             raise ValueError("Content evidence must belong to the current decision node")
         return self._with_log(reporter_content_evidence=(*self.reporter_content_evidence, result))
+
+    def with_reporter_support_review(self, result: ReporterCitationSupportReview) -> Self:
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Content review must point to its decision node")
+        return self._with_log(reporter_support_reviews=(*self.reporter_support_reviews, result))
+
+    def with_reporter_content_judgment(self, result: ReporterCitationContentJudgment) -> Self:
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Content judgment must point to its decision node")
+        return self._with_log(reporter_content_judgments=(*self.reporter_content_judgments, result))
 
     def with_ml_field_reading(self, result: MLFieldReading) -> Self:
         """Save raw model spans under the current decision node."""
