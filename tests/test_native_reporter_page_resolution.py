@@ -1,8 +1,13 @@
 """Resolve native occurrence pinpoints and preserve the source-to-opinion trail."""
 
+import asyncio
+import json
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 
+from mellea_lrc import llm
 from mellea_lrc.courtlistener import (
     CourtListenerCitationLookup,
     CourtListenerOpinion,
@@ -10,9 +15,15 @@ from mellea_lrc.courtlistener import (
     CourtListenerOpinionClusterCitation,
 )
 from mellea_lrc.extraction import attribute_short_citations, discover_short_citations
+from mellea_lrc.llm.journal import ReviewJournal
 from mellea_lrc.model import Document, PreprocessedDocument, PreprocessingMetadata, SourceMetadata
 from mellea_lrc.model.citations import IdCitation, ReferenceCitation
 from mellea_lrc.model.citations.fields.pin_cite import PinCiteKind
+from mellea_lrc.model.citations.reporter_opinion_review import (
+    SELECT_REPORTER_OPINIONS,
+    ReporterCitationOpinionDecision,
+    ReporterOpinionPageChoice,
+)
 from mellea_lrc.model.citations.reporter_page_resolution import (
     MAX_PINPOINT_LABELS,
     ReporterPageResolutionOutcome,
@@ -28,6 +39,10 @@ from mellea_lrc.workflows import (
 from mellea_lrc.workflows.index_reporter_root_opinion_pages import SUBSTAGE as INDEX
 from mellea_lrc.workflows.judge_reporter_roots_rule import judge_reporter_roots_rule
 from mellea_lrc.workflows.resolve_reporter_citation_pages import SUBSTAGE
+from mellea_lrc.workflows.select_reporter_citation_opinions import (
+    MelleaReporterCitationOpinionReviewer,
+    select_reporter_citation_opinions,
+)
 
 _SOURCE = "Alpha v. Beta, 550 U.S. 544, 546 (2007)."
 
@@ -276,3 +291,163 @@ def test_loaded_history_rejects_forged_pinpoint_lineage(corruption):
 
     with pytest.raises(ValidationError):
         Document.model_validate(payload)
+
+
+def _opinion_choice(candidate_index, *, page_index=0):
+    return ReporterCitationOpinionDecision(
+        choices=(ReporterOpinionPageChoice(page_index=page_index, candidate_index=candidate_index),),
+        reason="Select the indicated writing where the context establishes it.",
+    )
+
+
+def test_model_selects_only_ambiguous_pages_and_replays_the_original_resolution():
+    source = "Alpha v. Beta, 550 U.S. 544, 546-47 (2007). Id. Alpha at 549."
+    indexed = _indexed(source, writings={"20": _pages("546", "547"), "21": _pages("546")})
+    resolved = resolve_reporter_citation_pages(indexed)
+    calls = []
+
+    async def reviewer(context):
+        calls.append(context)
+        request = json.loads(context.request)
+        assert request["written_pinpoint"] == "546-47"
+        assert request["reporter_locator"] == "550 U.S. 544"
+        (ambiguous,) = request["requested_pages"]
+        assert ambiguous["page_index"] == 0
+        assert ambiguous["label"] == 546
+        assert [candidate["opinion_id"] for candidate in ambiguous["candidates"]] == ["20", "21"]
+        for candidate in ambiguous["candidates"]:
+            opinion = next(
+                item
+                for item in indexed.roots[0].reporter_root_opinion_page_index.opinions
+                if item.opinion_id == candidate["opinion_id"]
+            )
+            offset = candidate["excerpt_offset"]
+            assert opinion.text[offset : offset + len(candidate["excerpt"])] == candidate["excerpt"]
+        return _opinion_choice(1 if len(calls) == 1 else None)
+
+    callbacks = []
+    reviewed = asyncio.run(
+        select_reporter_citation_opinions(resolved, reviewer=reviewer, checkpoint=callbacks.append)
+    )
+    root, inherited, not_found = reviewed.citations
+    assert [item.citation_id for item in calls] == [root.id, inherited.id]
+    assert [item.opinion_id if item else None for item in root.get_reporter_page_selection()] == ["21", "20"]
+    assert [item.opinion_id if item else None for item in inherited.get_reporter_page_selection()] == [
+        None,
+        "20",
+    ]
+    assert not_found.get_reporter_page_selection() == (None,)
+    assert not not_found.reporter_opinion_reviews
+    assert [_resolution(item) for item in reviewed.citations] == [
+        _resolution(item) for item in resolved.citations
+    ]
+
+    restored = Document.model_validate_json(reviewed.model_dump_json())
+    assert restored.get_substage(SUBSTAGE) == resolved
+    assert restored.get_substage(SELECT_REPORTER_OPINIONS) == reviewed
+    assert callbacks == [reviewed]
+    assert asyncio.run(select_reporter_citation_opinions(restored, reviewer=reviewer)) == reviewed
+    assert len(calls) == 2
+
+
+def test_model_selection_does_not_confirm_unknown_reporter_pagination():
+    bare = '<span class="star-pagination">*500</span>A page with unknown pagination.'
+    resolved = resolve_reporter_citation_pages(_indexed(_SOURCE.replace("546", "500"), writings={"20": bare}))
+
+    async def reviewer(context):
+        (request,) = json.loads(context.request)["requested_pages"]
+        assert request["candidates"][0]["pagination_confirmed"] is False
+        return _opinion_choice(0)
+
+    reviewed = asyncio.run(select_reporter_citation_opinions(resolved, reviewer=reviewer))
+    (selected,) = reviewed.roots[0].get_reporter_page_selection()
+    assert selected.pagination_confirmed is False
+    assert selected == _resolution(resolved.roots[0]).pages[0].candidates[0]
+
+
+def test_invented_candidates_stay_unresolved_and_fail_checkpoint_validation():
+    resolved = resolve_reporter_citation_pages(
+        _indexed(_SOURCE, writings={"20": _pages("546"), "21": _pages("546")})
+    )
+
+    async def wrong_candidate(_):
+        return _opinion_choice(2)
+
+    failed = asyncio.run(select_reporter_citation_opinions(resolved, reviewer=wrong_candidate))
+    (review,) = failed.roots[0].reporter_opinion_reviews
+    assert not review.decision
+    assert "candidate_index" in review.failure_reason
+    assert failed.roots[0].get_reporter_page_selection() == (None,)
+    payload = failed.model_dump(mode="json")
+    saved = payload["citations"][0]["reporter_opinion_reviews"][0]
+    saved["decision"] = _opinion_choice(42).model_dump(mode="json")
+    saved["failure_reason"] = None
+    with pytest.raises(ValidationError, match="candidate_index"):
+        Document.model_validate(payload)
+    saved["decision"] = _opinion_choice(1).model_dump(mode="json")
+    saved["resolution_index"] = 1
+    with pytest.raises(ValidationError, match="latest earlier page resolution"):
+        Document.model_validate(payload)
+
+
+def test_mellea_repairs_a_candidate_index_and_reuses_the_saved_result(monkeypatch, tmp_path):
+    resolved = resolve_reporter_citation_pages(
+        _indexed(_SOURCE, writings={"20": _pages("546"), "21": _pages("546")})
+    )
+    decisions = [_opinion_choice(7), _opinion_choice(0)]
+    calls = []
+
+    async def instruct(_session, spec, *, strategy, model_options):
+        calls.append(spec)
+        assert strategy.loop_budget == 3
+        assert model_options["max_tokens"] == 2000
+        (requirement,) = spec.requirements
+        outputs = [SimpleNamespace(value=decision.model_dump_json()) for decision in decisions]
+        validations = [
+            (
+                requirement,
+                requirement.validation_fn(SimpleNamespace(last_output=lambda output=output: output)),
+            )
+            for output in outputs
+        ]
+        return SimpleNamespace(
+            result=outputs[-1],
+            result_index=-1,
+            sample_generations=outputs,
+            sample_validations=[(validation,) for validation in validations],
+            success=validations[-1][1].as_bool(),
+        )
+
+    monkeypatch.setattr(llm, "run_instruct_ivr", instruct)
+    reviewer = MelleaReporterCitationOpinionReviewer(
+        session=SimpleNamespace(backend=SimpleNamespace(model_id="fixture"))
+    )
+    with ReviewJournal(tmp_path, run_fingerprint="opinions"):
+        reviewed = asyncio.run(select_reporter_citation_opinions(resolved, reviewer=reviewer))
+    with ReviewJournal(tmp_path, run_fingerprint="opinions"):
+        assert asyncio.run(select_reporter_citation_opinions(resolved, reviewer=reviewer)) == reviewed
+    assert len(calls) == 1
+    (saved,) = reviewed.roots[0].reporter_opinion_reviews
+    assert saved.decision == decisions[-1]
+    assert "candidate_index" in saved.attempts[0].failures[0]
+    assert saved.attempts[1].failures == ()
+
+
+def test_over_budget_and_changed_reading_have_no_model_calls():
+    source = "Alpha v. Beta, 550 U.S. 544, 546-59 (2007)."
+    pages = _pages(*(str(number) for number in range(546, 560)))
+    resolved = resolve_reporter_citation_pages(_indexed(source, writings={"20": pages, "21": pages}))
+
+    async def reviewer(_):
+        pytest.fail("Opinion selection must not call the model")
+
+    reviewed = asyncio.run(select_reporter_citation_opinions(resolved, reviewer=reviewer))
+    assert reviewed.roots[0].reporter_opinion_reviews[0].failure_reason == (
+        "Opinion selection exceeds its candidate budget"
+    )
+    assert reviewed.roots[0].get_reporter_page_selection() == (None,) * 14
+    changed = resolved.replace_citation(
+        resolved.roots[0].record("correct_pin").with_pin_cite_not_stated()
+    ).complete_substage("correct_pin")
+    with pytest.raises(ValueError, match="Rewind before page resolution"):
+        asyncio.run(select_reporter_citation_opinions(changed, reviewer=reviewer))

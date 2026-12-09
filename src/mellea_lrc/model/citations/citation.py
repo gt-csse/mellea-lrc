@@ -16,7 +16,17 @@ from mellea_lrc.model.citations.fields import (
 from mellea_lrc.model.citations.fields.base import CitationField, NotStatedField, current_reading
 from mellea_lrc.model.citations.history import Node
 from mellea_lrc.model.citations.ml_field_reading import MLFieldPrediction, MLFieldReading
-from mellea_lrc.model.citations.reporter_page_resolution import ReporterCitationPageResolution
+from mellea_lrc.model.citations.reporter_opinion_review import (
+    SELECT_REPORTER_OPINIONS,
+    ReporterCitationOpinionReview,
+    selected_reporter_pages,
+)
+from mellea_lrc.model.citations.reporter_page_resolution import (
+    RESOLVE_REPORTER_PAGES,
+    OpinionPageReference,
+    ReporterCitationPageResolution,
+    ReporterPageResolutionOutcome,
+)
 from mellea_lrc.model.span import Span
 
 
@@ -35,6 +45,7 @@ class Citation(BaseModel):
     pin_cite: Annotated[tuple[PinCiteField | NotStatedField, ...], Field(min_length=1)] | None = None
     ml_field_reading: MLFieldReading | None = None
     reporter_page_resolutions: tuple[ReporterCitationPageResolution, ...] = ()
+    reporter_opinion_reviews: tuple[ReporterCitationOpinionReview, ...] = ()
 
     @property
     def site_span(self) -> Span:
@@ -82,6 +93,24 @@ class Citation(BaseModel):
             else:
                 data[name] = retained[0]
         return type(self).model_validate(data)
+
+    def get_reporter_page_selection(self) -> tuple[OpinionPageReference | None, ...]:
+        """Return the representative for each retained requested page, when available."""
+        if not self.reporter_page_resolutions:
+            raise ValueError("Reporter citation pages have not been resolved")
+        index = len(self.reporter_page_resolutions) - 1
+        review = next(
+            (item for item in self.reporter_opinion_reviews if item.resolution_index == index), None
+        )
+        return selected_reporter_pages(
+            self.reporter_page_resolutions[index], review.decision if review else None
+        )
+
+    def with_reporter_opinion_review(self, result: ReporterCitationOpinionReview) -> Self:
+        """Append a selection bound to the current review node."""
+        if result.node_id != self._decision_node_id():
+            raise ValueError("Opinion selection must point to its decision node")
+        return self._with_log(reporter_opinion_reviews=(*self.reporter_opinion_reviews, result))
 
     def with_reporter_page_resolution(self, result: ReporterCitationPageResolution) -> Self:
         """Append the page resolution under its current decision node."""
@@ -147,6 +176,34 @@ class Citation(BaseModel):
                     reading.validate_source(source)
                 elif isinstance(reading, MLFieldReading):
                     reading.prediction.validate_source(source, self.site_span)
+
+    @model_validator(mode="after")
+    def _validate_reporter_opinion_reviews(self) -> Self:
+        if not self.reporter_opinion_reviews:
+            return self
+        nodes = {node.id: (position, node.substage) for position, node in enumerate(self.nodes)}
+        reviewed: set[int] = set()
+        for review in self.reporter_opinion_reviews:
+            node = nodes.get(review.node_id)
+            if node is None or node[1] != SELECT_REPORTER_OPINIONS:
+                raise ValueError("Opinion selection must belong to its review substage")
+            earlier = [
+                index
+                for index, resolution in enumerate(self.reporter_page_resolutions)
+                if (source := nodes.get(resolution.node_id)) is not None
+                and source[0] < node[0]
+                and source[1] == RESOLVE_REPORTER_PAGES
+            ]
+            index = review.resolution_index
+            if not earlier or index != earlier[-1] or index in reviewed:
+                raise ValueError("Opinion selection needs the latest earlier page resolution exactly once")
+            resolution = self.reporter_page_resolutions[index]
+            if resolution.outcome is not ReporterPageResolutionOutcome.AMBIGUOUS:
+                raise ValueError("Opinion selection needs an ambiguous page resolution")
+            if review.decision is not None:
+                review.decision.validate_resolution(resolution)
+            reviewed.add(index)
+        return self
 
     @model_validator(mode="after")
     def _validate_history(self) -> Self:
