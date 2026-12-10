@@ -64,6 +64,7 @@ def _failure(error: CourtListenerError) -> DocketLookupFailure:
         failure_type=error.failure_type,
         message=str(error) or type(error).__name__,
         upstream_status_code=error.upstream_status_code,
+        retry_after_seconds=_retry_after(error),
         url=error.url,
         upstream_detail=json.loads(json.dumps(error.upstream_detail, default=str)),
     )
@@ -87,6 +88,11 @@ def _retry_after_seconds(detail: object) -> float | None:
     return None
 
 
+def _retry_after(error: CourtListenerError) -> float | None:
+    delays = (error.retry_after_seconds, _retry_after_seconds(error.upstream_detail))
+    return max((delay for delay in delays if delay is not None), default=None)
+
+
 def _retry_delay(error: CourtListenerError, retry_index: int) -> float | None:
     """Retry transient transport errors or a throttle with a short cooldown."""
     backoff = min(2.0**retry_index, MAX_RETRY_DELAY_SECONDS)
@@ -94,7 +100,7 @@ def _retry_delay(error: CourtListenerError, retry_index: int) -> float | None:
         if error.failure_type in {"upstream_timeout", "upstream_request_error"}:
             return backoff
         return None
-    delay = _retry_after_seconds(error.upstream_detail)
+    delay = _retry_after(error)
     if delay is None:
         return backoff
     return delay if delay <= MAX_RETRY_DELAY_SECONDS else None
@@ -227,12 +233,13 @@ def _lookup(
         if (
             failure is not None
             and failure.upstream_status_code == 429
-            and _retry_after_seconds(failure.upstream_detail) is not None
+            and failure.retry_after_seconds is not None
         ):
             cooldown = DocketLookupFailure(
                 failure_type="deferred_by_cooldown",
                 message="An earlier search reached a provider cooldown",
                 upstream_status_code=failure.upstream_status_code,
+                retry_after_seconds=failure.retry_after_seconds,
                 upstream_detail=failure.upstream_detail,
             )
             break
