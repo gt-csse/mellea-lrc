@@ -5,6 +5,9 @@ status: active
 
 # Validation
 
+Use the [native validation guide](native-validation.md) to run the resumable CLI
+and read its results. The original validation API is described below.
+
 Validation is the last stage. It takes the citations
 [extraction](./Extraction.md) found and asks, of each one, whether the authority
 it names exists and matches how the filing cites it — down to whether the page
@@ -20,6 +23,8 @@ design is the first section below.
 
 ```python
 import asyncio
+from pathlib import Path
+
 from mellea_lrc.extraction import extract_from_raw_document
 from mellea_lrc.validation import validate_document
 
@@ -44,7 +49,7 @@ validate_document(document, client=my_client, session=my_session)
 for a cache or a fixture. `session` is a Mellea session. Leave the model
 temperature at `0.0`.
 
-The `mellea-lrc validate` command wraps exactly this.
+Running `mellea-lrc validate` without `--native` uses this API.
 
 ---
 

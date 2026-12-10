@@ -5,6 +5,10 @@ status: active
 
 # Extraction
 
+This guide describes `extract()` and its typed results. For document-wide
+validation, see the [native validation guide](native-validation.md) and its
+[native citation model](native-document.md).
+
 Extraction is the middle stage. It takes the plain text a document was
 preprocessed into, finds every citation in it, and returns each one as a typed
 object with an offset back into that text. It decides nothing about whether a
