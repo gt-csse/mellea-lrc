@@ -27,32 +27,21 @@
 
 ## Overview
 
-`mellea-lrc` checks whether the citations in a legal filing are valid and checks specificially 
-for AI-hallucinated citations. It reads a document, finds every citation in it, 
-and uses a [CourtListener backend](https://www.courtlistener.com/) to check for citation existence
-and to match how the filing cites it — case name, court, year, and the proposition a pinpoint citation
-is offered for. 
+`mellea-lrc` checks case citations across a legal filing. It reads written
+citation fields, groups references to the same authority, and checks identity
+against retrieved records. It reviews each use of the authority against the
+cited pages and, when needed, the saved opinion text.
 
-Three layers run in order, each consuming what the last produced:
+The native workflow accepts plain text, PDF, or DOCX. It returns a `Document`
+with the preprocessed text, citation readings, source evidence, and judgments.
+Each decision links to the readings and evidence used at that step.
 
-| Layer | Input | Output |
-| --- | --- | --- |
-| Preprocessing | PDF or DOCX via [Docling](https://github.com/docling-project/docling), or plain text | `PreprocessedDocument` |
-| Extraction | preprocessed text | `ExtractedDocument` |
-| Validation | extracted citations | `ValidatedDocument` |
+### How Mellea is used
 
-Every citation keeps a span into the preprocessed text, and each validation step
-is recorded as its own node, so a verdict can be traced back to the characters
-that produced it. Extraction is deterministic and offline; validation only needs
-a CourtListener key and a model endpoint.
-
-### Usage of Mellea in `mellea-lrc`
-[Mellea](https://github.com/generative-computing/mellea), an open source library from IBM is used to improve the 
-robustness of this three layer process through its use of an Instruct-Verify-Repair loop. Mellea is used to **instruct** 
-a large language model with a specific prompt, **validate** the output against defined requirements, 
-and then **repair** by automatically retrying the prompt with additional context. This loop enables more effective usage of [Small Language
-Models (SLMs) like Granite](https://mellea.ai/blogs/small-models-rock/), which can be more easily run from a consumer-grade laptop or desktop. 
-
+[Mellea](https://github.com/generative-computing/mellea) runs model reviews with
+explicit output requirements, such as grounding a proposed quotation in the
+supplied text. A failed requirement returns feedback so the model can try again.
+The review history retains the attempts and their outcome.
 
 ### How to use `mellea-lrc`
 
@@ -79,6 +68,29 @@ To obtain a CourtListener API token, refer to
 To use the application in any serious manner, or to reproduce the evaluations,
 refer to [Rate limits](docs/courtlistener-client.md#rate-limits) — a free-tier
 token will not carry a full run.
+
+### Resumable native validation
+
+Run the full pipeline on the included sample, or pass your own PDF, DOCX, or
+text file.
+
+```bash
+uv run --env-file .env mellea-lrc validate --native \
+  --from-file examples/sample-filing.txt --output document.json
+```
+
+The CLI saves progress in `document.json.run/` and publishes `document.json`
+when the run completes. To continue after an interruption, use the same output
+path.
+
+```bash
+uv run --env-file .env mellea-lrc resume document.json
+```
+
+See the [native validation guide](docs/native-validation.md) for input options,
+resume behavior, and how to read the result.
+
+### Original validation command
 
 Installing the package provides a `mellea-lrc` command. It parses the citations
 out of a source and validates each one. `examples/sample-filing.txt` is a
@@ -149,33 +161,7 @@ repair, and the citation is missed rather than misread. And pass the argument
 the surrounding sentences, not the citation alone; the proposition being checked
 is read out of the text around the citation, so there has to be one there.
 
-### Resumable native validation
-
-Use `--native` to run document-wide citation extraction, identity checking,
-and content checking with a replayable native Document as the result.
-
-```bash
-uv run --env-file .env mellea-lrc validate --native \
-  --from-file examples/sample-filing.txt --output document.json
-```
-
-Pass literal text directly or use `--from-file` for a document path.
-`--identity-only` skips content checking. `--retrospective-date YYYY-MM-DD`
-limits independent body evidence to the specified date. `--ml-cite-config`
-accepts an optional JSON file with the native `MLReaderConfig` settings.
-Set `GOVINFO_API_KEY` for cases that require a GovInfo search.
-
-The run stores its latest completed checkpoint and model review journal in
-`document.json.run/`. It publishes `document.json` after reaching the
-requested final stage. If a run stops, keep the source and run directory
-available and resume using the same output path, including when the final
-JSON file has yet to be written.
-
-```bash
-uv run --env-file .env mellea-lrc resume document.json
-```
-
-### The Python API
+### Original Python API
 
 Extraction takes a `str` as content or a `Path` as a location:
 
