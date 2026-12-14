@@ -1,6 +1,6 @@
 # Native source, citation fields, and histories
 
-The native models retain source metadata, preprocessed text, exact character spans, and typed citation-field readings. Court, full reporter-locator, and pinpoint fields extend the existing case-name, date, and docket fields. These models serialize directly through Pydantic. Existing pipelines remain unchanged.
+The native models retain source metadata, preprocessed text, exact character spans, and typed citation-field readings. Court, full reporter-locator, and pinpoint fields extend the existing case-name, date, and docket fields. These models serialize directly through Pydantic. See the [native validation guide](native-validation.md) to run the CLI and inspect its saved document.
 
 ```python
 from mellea_lrc.model import PreprocessedDocument, PreprocessingMetadata, SourceMetadata, Span
